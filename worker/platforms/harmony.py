@@ -17,6 +17,7 @@ from typing import Any
 from common.utils import compress_image_to_jpeg
 from worker.actions import ActionRegistry
 from worker.config import PlatformConfig
+from worker.platforms import pressed_key_registry
 from worker.platforms.base import PlatformManager
 from worker.platforms.harmony_hdc import (
     DeviceNotFoundError,
@@ -152,6 +153,13 @@ class HarmonyPlatformManager(PlatformManager):
         清理所有设备连接。
         """
         self._official_sessions.stop_all()
+        # 兜底释放登记的按下键：必须在回收 hdc 进程之前执行（释放命令
+        # 依赖存活的 hdc server）。stop_all 内部各会话 stop 已 flush 过
+        # 一次，这里覆盖会话生命周期之外登记的残留。
+        try:
+            pressed_key_registry.flush_all()
+        except Exception as exc:
+            logger.warning(f"平台停止前兜底释放按键失败: {exc}")
         self._device_clients.clear()
         self._current_device = None
         stop_owned_hdc_processes()
@@ -188,7 +196,9 @@ class HarmonyPlatformManager(PlatformManager):
                 if client.is_online():
                     return ("online", "OK")
                 else:
-                    # 连接失效，移除旧的客户端
+                    # 连接失效，移除旧的客户端；重建前设备可能已恢复可达，
+                    # 先兜底释放登记的按下键（成功即清除登记）
+                    pressed_key_registry.flush_serial(udid)
                     self._official_sessions.stop_session(udid)
                     del self._device_clients[udid]
 
@@ -241,6 +251,13 @@ class HarmonyPlatformManager(PlatformManager):
         Args:
             udid: 设备 UDID（序列号）
         """
+        # 删除客户端前尽力释放登记的按下键；设备已不可达时 hold 登记
+        # 保留，由设备恢复在线后的 ensure_device_service 重建分支或启动
+        # sweep 补发。
+        try:
+            pressed_key_registry.flush_serial(udid)
+        except Exception as exc:
+            logger.warning(f"设备标记异常前兜底释放按键失败: {udid}, {exc}")
         if udid in self._device_clients:
             del self._device_clients[udid]
         self._official_sessions.stop_session(udid)
@@ -321,8 +338,13 @@ class HarmonyPlatformManager(PlatformManager):
             return
 
         if close_session:
-            # 移除客户端
+            # 移除客户端：先兜底释放登记的按下键（客户端删除后释放命令
+            # 仍可走 registry 独立下发，但此时设备上下文已脱离平台管理）。
             serial = context.serial
+            try:
+                pressed_key_registry.flush_serial(serial)
+            except Exception as exc:
+                logger.warning(f"关闭设备会话前兜底释放按键失败: {serial}, {exc}")
             if serial in self._device_clients:
                 del self._device_clients[serial]
                 if self._current_device == serial:

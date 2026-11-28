@@ -11,7 +11,7 @@ from worker.actions.unlock import UnlockScreenAction
 from worker.config import PlatformConfig, WorkerConfig
 from worker.constants import HARMONY_KEYPAD_COORDINATES, HARMONY_MOBILE_UNLOCK_SWIPE, HARMONY_PC_PASSWORD_BOX
 from worker.discovery.harmony import HarmonyDeviceInfo
-from worker.platforms import harmony_capture, harmony_hdc
+from worker.platforms import harmony_capture, harmony_hdc, pressed_key_registry
 from worker.platforms.harmony import HarmonyPlatformManager
 from worker.platforms.harmony_capture import (
     HarmonyCaptureError,
@@ -30,6 +30,19 @@ from worker.platforms.harmony_keycodes import HARMONY_KEY_MAP
 from worker.scheduling.scheduler import ResourceScheduler
 from worker.task import Action, ActionStatus, Task
 from worker.worker import Worker
+
+
+@pytest.fixture(autouse=True)
+def _isolate_pressed_key_registry(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """按键登记落盘重定向到临时目录，避免测试写入 data/pressed_keys.json。"""
+    monkeypatch.setattr(
+        pressed_key_registry,
+        "get_registry_path",
+        lambda: str(tmp_path / "pressed_keys.json"),
+    )
+    yield
+    pressed_key_registry._holds.clear()
+    pressed_key_registry._inflight.clear()
 
 
 def test_parse_target_lines_keeps_connection_metadata() -> None:
@@ -1935,6 +1948,8 @@ def test_harmony_press_error_lists_supported_keys() -> None:
 
 def test_hdc_tap_key_builds_uinput_command(monkeypatch: pytest.MonkeyPatch) -> None:
     wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
     commands: list[str] = []
     monkeypatch.setattr(
         wrapper,
@@ -1957,6 +1972,8 @@ def test_hdc_tap_key_builds_uinput_command(monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_hdc_key_down_up_primitives(monkeypatch: pytest.MonkeyPatch) -> None:
     wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
     commands: list[str] = []
     monkeypatch.setattr(
         wrapper,
@@ -1974,6 +1991,8 @@ def test_hdc_key_down_up_primitives(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_hdc_long_press_key_builds_one_shot_command(monkeypatch: pytest.MonkeyPatch) -> None:
     """长按走官方 uinput -K -r 一次性命令，shell 超时按时长放大。"""
     wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
     commands: list[str] = []
     timeouts: list[int] = []
 
@@ -1995,6 +2014,8 @@ def test_hdc_long_press_key_scales_timeout_for_long_duration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
     timeouts: list[int] = []
     monkeypatch.setattr(
         wrapper,
@@ -2029,6 +2050,8 @@ def test_hdc_long_press_key_rejects_non_positive_duration(
 def test_hdc_tap_keys_builds_batch_command(monkeypatch: pytest.MonkeyPatch) -> None:
     """按键序列合并为一条 uinput 批量命令：-i 只出现在相邻按键之间。"""
     wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
     commands: list[str] = []
     monkeypatch.setattr(
         wrapper,
@@ -2060,6 +2083,137 @@ def test_hdc_tap_keys_rejects_empty_sequence(monkeypatch: pytest.MonkeyPatch) ->
 
     assert wrapper.tap_keys([]) is False
     assert commands == []
+
+
+def test_hdc_tap_key_failure_releases_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """tap 命令失败（可能被截断在按下与释放之间）：立即补发 key_up。"""
+    wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
+    monkeypatch.setattr(
+        wrapper,
+        "shell",
+        lambda command, timeout=30: CommandResult("", "error", 1),
+    )
+    released: list[list[int]] = []
+    monkeypatch.setattr(
+        pressed_key_registry,
+        "release_hdc_codes",
+        lambda hdc_path, serial, codes, timeout=5.0: released.append(list(codes)) or [],
+    )
+
+    assert wrapper.tap_key(2015) is False
+
+    assert released == [[2015]]
+    # 释放送达：无 hold 残留、无 inflight 残留
+    assert not pressed_key_registry._holds
+    assert not pressed_key_registry._inflight
+
+
+def test_hdc_tap_key_failure_without_delivery_escalates_to_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """兜底释放也未送达（hdc server 死亡）：升级为落盘登记待 sweep。"""
+    wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
+    monkeypatch.setattr(
+        wrapper,
+        "shell",
+        lambda command, timeout=30: CommandResult("", "命令执行超时", -1),
+    )
+    monkeypatch.setattr(
+        pressed_key_registry,
+        "release_hdc_codes",
+        lambda hdc_path, serial, codes, timeout=5.0: [2015],
+    )
+
+    assert wrapper.tap_key(2015) is False
+
+    holds = list(pressed_key_registry._holds.values())
+    assert len(holds) == 1
+    assert holds[0]["kind"] == "hdc"
+    assert holds[0]["serial"] == "serial-under-test"
+    assert holds[0]["codes"] == [2015]
+    # inflight 已清除，残留由 hold 登记（落盘）承接
+    assert not pressed_key_registry._inflight
+
+
+def test_hdc_combination_failure_releases_all_involved_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """组合键失败：修饰键与功能键全部纳入兜底释放。"""
+    wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
+    monkeypatch.setattr(
+        wrapper,
+        "shell",
+        lambda command, timeout=30: CommandResult("", "error", 1),
+    )
+    released: list[list[int]] = []
+    monkeypatch.setattr(
+        pressed_key_registry,
+        "release_hdc_codes",
+        lambda hdc_path, serial, codes, timeout=5.0: released.append(list(codes)) or [],
+    )
+
+    assert wrapper.tap_key_combination(2019, [2072, 2047]) is False
+
+    assert released == [[2072, 2047, 2019]]
+    assert not pressed_key_registry._holds
+
+
+def test_hdc_long_press_success_clears_hold_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """长按成功（设备端完成按下-保持-释放）：登记清除。"""
+    wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
+    monkeypatch.setattr(
+        wrapper,
+        "shell",
+        lambda command, timeout=30: CommandResult("", "", 0),
+    )
+
+    assert wrapper.long_press_key(2050, 2000) is True
+    assert not pressed_key_registry._holds
+
+
+def test_hdc_long_press_failure_keeps_hold_when_release_undelivered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """长按失败且补发未送达：hold 登记保留（含落盘），由 sweep 补发。"""
+    wrapper = HarmonyHdcWrapper.__new__(HarmonyHdcWrapper)
+    wrapper.serial = "serial-under-test"
+    wrapper.hdc_path = "hdc.exe"
+    monkeypatch.setattr(
+        wrapper,
+        "shell",
+        lambda command, timeout=30: CommandResult("", "命令执行超时", -1),
+    )
+    monkeypatch.setattr(
+        pressed_key_registry,
+        "release_hdc_codes",
+        lambda hdc_path, serial, codes, timeout=5.0: [2050],
+    )
+
+    assert wrapper.long_press_key(2050, 2000) is False
+
+    holds = list(pressed_key_registry._holds.values())
+    assert len(holds) == 1
+    assert holds[0]["codes"] == [2050]
+    assert any(rec["codes"] == [2050] for rec in _read_pressed_keys_disk())
+
+
+def _read_pressed_keys_disk() -> list[dict]:
+    with open(pressed_key_registry.get_registry_path(), encoding="utf-8") as file:
+        import json
+
+        return json.load(file)
 
 
 def test_harmony_press_for_duration_uses_one_shot_command() -> None:

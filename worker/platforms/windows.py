@@ -31,6 +31,7 @@ from worker.actions.spec import ActionCancelledError, ActionTimedOutError  # noq
 from worker.config import PlatformConfig  # noqa: E402
 from worker.platforms.base import PlatformManager  # noqa: E402
 from worker.platforms.keymap import parse_key_combo, to_pyautogui_win, validate_combo  # noqa: E402
+from worker.platforms.pressed_key_registry import LOCAL_SERIAL, clear, record_hold  # noqa: E402
 from worker.task import Action, ActionResult, ActionStatus  # noqa: E402
 from worker.tools import get_tools_dir  # noqa: E402
 
@@ -301,7 +302,7 @@ class WindowsPlatformManager(PlatformManager):
             pyautogui.write(text, interval=0.01)
             return
         pyperclip.copy(text)
-        pyautogui.hotkey('ctrl', 'v')
+        self._hotkey_safely(['ctrl', 'v'])
 
     def swipe(self, start_x: int, start_y: int, end_x: int, end_y: int,
               duration: int = 500, steps: int | None = None, context: Any = None) -> None:
@@ -343,18 +344,45 @@ class WindowsPlatformManager(PlatformManager):
 
         keys = [to_pyautogui_win(part) for part in parts]
         if len(keys) > 1:
-            pyautogui.hotkey(*keys)
+            self._hotkey_safely(keys)
         else:
             pyautogui.press(keys[0])
 
+    @staticmethod
+    def _hotkey_safely(keys: list[str]) -> None:
+        """组合键按下/释放，finally 保证已按下的键全部抬起。
+
+        pyautogui.hotkey 内部无 try/finally（先全部 _keyDown 再倒序 _keyUp），
+        中途异常会残留按下的修饰键。这里用 hotkey 同款底层原语复刻其行为
+        并补 finally；不走公开 keyDown/keyUp 是为了避开 PAUSE 停顿，保持
+        组合键节奏与 hotkey 一致。
+        """
+        platform_module = pyautogui.platformModule
+        pressed: list[str] = []
+        try:
+            for key in keys:
+                platform_module._keyDown(key)
+                pressed.append(key)
+        finally:
+            for key in reversed(pressed):
+                try:
+                    platform_module._keyUp(key)
+                except Exception as exc:
+                    logger.warning(f"组合键释放失败: {key}, {exc}")
+
     def press_for_duration(self, key: str, duration_ms: int, context: Any = None) -> None:
-        """保持按键按下指定时间，结束时始终释放已按下的键。"""
+        """保持按键按下指定时间，结束时始终释放已按下的键。
+
+        长按全程登记（可保持按下操作落盘）：进程被 kill 时 finally 不执行，
+        键会残留在被控机输入栈——worker 重启后的 sweep 用 keyUp 补发。
+        """
         parts = parse_key_combo(key)
         validate_combo(parts)
         if len(parts) != 1:
             raise ValueError("长按只支持单个按键，组合键按普通组合键操作")
 
         native_key = to_pyautogui_win(parts[0])
+        token = record_hold("local-windows", LOCAL_SERIAL, keys=[native_key])
         pressed = False
         try:
             pyautogui.keyDown(native_key)
@@ -362,7 +390,16 @@ class WindowsPlatformManager(PlatformManager):
             time.sleep(duration_ms / 1000)
         finally:
             if pressed:
-                pyautogui.keyUp(native_key)
+                try:
+                    pyautogui.keyUp(native_key)
+                except Exception as exc:
+                    # 释放失败：异常照原行为上抛（跳过 clear），登记保留给
+                    # flush/sweep 兜底补发
+                    logger.warning(f"长按释放失败，保留登记待兜底释放: {native_key}, {exc}")
+                    raise
+                clear(token)
+            else:
+                clear(token)
 
     @staticmethod
     def _send_secure_attention_sequence() -> None:

@@ -703,6 +703,22 @@ async def release_remote_session(request: RemoteReleaseRequest):
             )
             return {"stopped": False, "owners": [], "reason": f"平台无常驻官方会话: {request.platform}"}
         result = await asyncio.to_thread(stop_fn, request.device_id, 2.0)
+        # 键盘兜底释放与官方会话无关：stop_fn 只停 Java 视频会话。断开调试
+        # 页时把登记中可能处于按下状态的键补发 key_up（幂等），防止远程键
+        # 盘在设备端卡键。设备仍有任务租约（stopped=False，用例执行中）时
+        # 跳过：在途长按属于运行中的用例，提前释放会打断自动化手势；残留
+        # 交由平台 stop / 启动 sweep 兜底。
+        if request.platform in ("harmony_mobile", "harmony_pc") and result.get("stopped"):
+            try:
+                from worker.platforms import pressed_key_registry
+
+                result["released_keys"] = await asyncio.to_thread(
+                    pressed_key_registry.flush_serial, request.device_id
+                )
+            except Exception as exc:
+                logger.warning(
+                    f"Remote release: 兜底释放按键失败: device_id={request.device_id}, {exc}"
+                )
         logger.info(
             f"Remote release response: platform={request.platform}, device_id={request.device_id}, result={result}"
         )

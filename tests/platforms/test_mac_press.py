@@ -12,7 +12,11 @@ def test_ctrl_c_maps_to_command_c() -> None:
     manager = MacPlatformManager(PlatformConfig())
     with patch("worker.platforms.mac.pyautogui") as pag:
         manager.press("ctrl+c")
-    pag.hotkey.assert_called_once_with("command", "c")
+    # 组合键走 _hotkey_safely（hotkey 同款底层原语 + finally 兜底抬起）
+    pag.platformModule._keyDown.assert_any_call("command")
+    pag.platformModule._keyDown.assert_any_call("c")
+    pag.platformModule._keyUp.assert_any_call("c")
+    pag.platformModule._keyUp.assert_any_call("command")
 
 
 def test_single_key_press(monkeypatch) -> None:

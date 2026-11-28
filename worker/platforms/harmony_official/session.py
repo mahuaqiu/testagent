@@ -20,6 +20,7 @@ from worker.constants import (
     DEFAULT_HARMONY_BUNDLED_JAVA_REL_PATH,
     DEFAULT_HARMONY_JAR_REL_PATH,
 )
+from worker.platforms import pressed_key_registry
 from worker.platforms.harmony_official.bridge import JavaBridgeError, JavaBridgeProcess
 from worker.platforms.harmony_official.protocol import (
     BridgeMessage,
@@ -305,6 +306,13 @@ class HarmonyOfficialSession:
 
     def stop(self, timeout: float = 5.0) -> None:
         """停止 Java Bridge 并清理 H.264 订阅状态。"""
+        # 键盘兜底释放：本方法是所有会话停止路径的收口（显式停止/空闲
+        # 回收/不健康自愈回收/stop_all）。键盘注入不经过 Java 会话，但
+        # 释放或 Java 崩溃时都要能执行到 HDC 释放兜底，故在此统一 flush。
+        try:
+            pressed_key_registry.flush_serial(self.serial)
+        except Exception as exc:  # noqa: BLE001 - 停止路径必须走完
+            logger.warning("会话停止前兜底释放按键失败: serial=%s, %s", self.serial, exc)
         with self._state_lock:
             self._stop_event.set()
             self._h264_monitor_stop.set()

@@ -189,6 +189,15 @@ class Worker:
         # Worker 每次启动时重启一次 HDC server，避免沿用异常的服务状态。
         self._restart_harmony_hdc_server()
 
+        # 上次进程强杀/崩溃遗留的按键按下登记（落盘）：重启 hdc server 后
+        # 统一补发释放并清理；设备离线的保留待下次启动重试。
+        try:
+            from worker.platforms import pressed_key_registry
+
+            pressed_key_registry.sweep_pending()
+        except Exception as e:
+            logger.warning(f"启动 sweep 补发按键释放失败: {e}")
+
         # 5. 发现移动设备（现在 GoIOSClient 已初始化）
         if self.host_info.os_type == "windows":
             self._discover_mobile_devices()
@@ -212,6 +221,12 @@ class Worker:
         if not self._started:
             # 启动过程可能已经创建 HDC，但尚未来得及将 Worker 标记为 started。
             # 即使处于半初始化状态，也必须回收本项目登记的 HDC。
+            try:
+                from worker.platforms import pressed_key_registry
+
+                pressed_key_registry.flush_all()
+            except Exception as e:
+                logger.warning(f"停止前兜底释放按键失败: {e}")
             try:
                 from worker.platforms.harmony_hdc_process import stop_owned_hdc_processes
                 stop_owned_hdc_processes()
@@ -242,7 +257,16 @@ class Worker:
                 logger.error(f"Failed to stop {platform} platform: {e}\n{traceback.format_exc()}")
 
         # 即使 Harmony 平台未启用，WebSocket 或性能路径也可能创建过 HDC 客户端。
-        # 统一在 Worker 生命周期结束时回收本项目登记的 HDC。
+        # 统一在 Worker 生命周期结束时回收本项目登记的 HDC。兜底释放登记的
+        # 按下键必须先于本步骤：释放命令依赖存活的 hdc server。
+        try:
+            from worker.platforms import pressed_key_registry
+
+            released = pressed_key_registry.flush_all()
+            if released:
+                logger.info(f"Worker 停止前兜底释放按键 {released} 个")
+        except Exception as e:
+            logger.warning(f"停止前兜底释放按键失败: {e}")
         try:
             from worker.platforms.harmony_hdc_process import stop_owned_hdc_processes
             stop_owned_hdc_processes()
