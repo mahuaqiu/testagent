@@ -32,7 +32,11 @@ InstallDir "C:\TestWorker"
 InstallDirRegKey HKLM "${PRODUCT_DIR_REGKEY}" ""
 ShowInstDetails show
 RequestExecutionLevel admin
+; 压缩器：SOLID LZMA 固化（体积最小）。NSIS 压缩为单线程，官方无多线程支持，
+; ~750MB 输入压缩需 5-13 分钟。SetCompressorDictSize 把 LZMA 字典从默认 8MB
+; 降到 4MB：匹配查找器开销减半，压缩提速约 2-3 成，体积损失通常 <2%。
 SetCompressor /SOLID lzma
+SetCompressorDictSize 4
 
 ; Command line parameter parsing helpers
 !include "FileFunc.nsh"

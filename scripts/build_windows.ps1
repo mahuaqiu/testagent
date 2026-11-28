@@ -109,6 +109,8 @@ if ($Clean -or -not (Test-Path $VenvPath)) {
     if (Test-Path $VenvPath) { Remove-Item -Recurse -Force $VenvPath }
     Write-Host "[1/6] Creating virtual environment..."
     & $PythonExe -m venv $VenvPath
+    # pip 升级只在重建 venv 时执行，避免每次构建都访问 PyPI
+    & "$VenvPath\Scripts\python.exe" -m pip install -q --disable-pip-version-check --upgrade pip
 } else {
     Write-Host "[1/6] Using existing virtual environment..."
 }
@@ -117,21 +119,20 @@ if ($Clean -or -not (Test-Path $VenvPath)) {
 $VenvPython = "$VenvPath\Scripts\python.exe"
 $VenvPip = "$VenvPath\Scripts\pip.exe"
 
-$nuitkaInstalled = & $VenvPython -c "import nuitka; print('ok')" 2>$null
-if ($nuitkaInstalled -ne "ok") {
+$buildDepsInstalled = & $VenvPython -c "import nuitka, ordered_set, zstandard; print('ok')" 2>$null
+if ($buildDepsInstalled -ne "ok") {
     Write-Host "Installing Nuitka in the build virtual environment..."
-    & $VenvPip install nuitka ordered-set zstandard
+    & $VenvPip install -q --disable-pip-version-check nuitka ordered-set zstandard
 }
 
 Write-Host "[2/6] Installing dependencies..."
-& $VenvPip install --upgrade pip
-& $VenvPip install nuitka ordered-set zstandard
-& $VenvPip install -e "."
+# venv 复用时依赖已装齐，此命令仅做增量校验；静默参数避免每次构建重复输出
+& $VenvPip install -q --disable-pip-version-check -e "."
 
 # Install perfwin wheel
 if ($PerfwinWheel -ne "" -and (Test-Path $PerfwinWheel)) {
     Write-Host "  Installing perfwin wheel: $PerfwinWheel"
-    & $VenvPip install $PerfwinWheel
+    & $VenvPip install -q --disable-pip-version-check $PerfwinWheel
 } else {
     Write-Warning "perfwin wheel not found at: $PerfwinWheel"
     Write-Warning "Performance monitoring may not work!"
@@ -140,7 +141,7 @@ if ($PerfwinWheel -ne "" -and (Test-Path $PerfwinWheel)) {
 # 安装 perfharmony wheel；构建环境包含 Harmony 性能采集能力。
 if ($PerfharmonyWheel -ne "" -and (Test-Path $PerfharmonyWheel)) {
     Write-Host "  Installing perfharmony wheel: $PerfharmonyWheel"
-    & $VenvPip install $PerfharmonyWheel
+    & $VenvPip install -q --disable-pip-version-check $PerfharmonyWheel
     if ($LASTEXITCODE -ne 0) {
         Write-Error "perfharmony wheel install failed"
         exit 1
@@ -154,7 +155,7 @@ if ($PerfharmonyWheel -ne "" -and (Test-Path $PerfharmonyWheel)) {
 # Install win-control wheel
 if ($WinControlWheel -ne "" -and (Test-Path $WinControlWheel)) {
     Write-Host "  Installing win-control wheel: $WinControlWheel"
-    & $VenvPip install $WinControlWheel
+    & $VenvPip install -q --disable-pip-version-check $WinControlWheel
 } else {
     Write-Warning "win-control wheel not found at: $WinControlWheel"
     Write-Warning "System control actions (set_resolution, set_volume, audio_device) may not work!"
@@ -222,7 +223,7 @@ $nuitkaArgs = @(
     "--include-package-data=uiautomator2"
     "--low-memory"
     "--jobs=10"
-    # Disable clcache to avoid D8000 errors (cache corruption issues)
+    # 注：C 编译缓存（clcache）由 Nuitka 自动启用，上次构建命中率 ~100%，勿在缓存目录外手动清理
     "--include-package=uvicorn"
     "--include-package=fastapi"
     "--include-package=starlette"
@@ -268,7 +269,9 @@ $nuitkaArgs = @(
     "--nofollow-import-to=cv2"
     "--nofollow-import-to=cryptography.tests"
     "--nofollow-import-to=jinja2.tests"
-    "--nofollow-import-to=pydantic.v1.tests"
+    # pydantic.v1 是 v2 的兼容层（78 个模块）：所有打入的包都不 import 它，
+    # 唯一引用是 pydantic/_internal/_generate_schema.py 里惰性 import，仅混用 v1 模型时才触发。
+    "--nofollow-import-to=pydantic.v1"
     "--nofollow-import-to=sentry_sdk.integrations.openai_agents.tests"
     "--output-dir=$ProjectRoot\dist\nuitka_build"
     "--show-progress"
@@ -327,21 +330,43 @@ if ($JavaRuntimePath -ne "") {
     $JmodsDir = Join-Path $JavaRuntimePath "jmods"
     $BridgeModules = "java.base,java.compiler,java.desktop,java.management,java.naming,java.sql,java.xml,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki"
 
-    if ((Test-Path $JlinkExe) -and (Test-Path $JmodsDir)) {
-        Write-Host "Building slim Java runtime with jlink..."
-        Write-Host "  modules: $BridgeModules"
-        & $JlinkExe --add-modules $BridgeModules --strip-debug --no-header-files --no-man-pages --compress=2 --output $JreTarget
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$JreTarget\bin\java.exe")) {
-            Write-Warning "jlink failed; falling back to full JDK copy"
-            if (Test-Path $JreTarget) { Remove-Item -Recurse -Force $JreTarget }
+    # JRE 缓存：键 = JDK 路径 + JDK 版本 + jlink 模块集。升级 JDK 或调整模块集时键变化自动重建，无需手动清理。
+    $JdkVersion = "unknown"
+    $JdkReleaseFile = Join-Path $JavaRuntimePath "release"
+    if (Test-Path $JdkReleaseFile) {
+        $JdkVersionMatch = Select-String -Path $JdkReleaseFile -Pattern '^JAVA_VERSION="([^"]+)"'
+        if ($JdkVersionMatch) { $JdkVersion = $JdkVersionMatch.Matches.Groups[1].Value }
+    }
+    $JreCacheKey = ($JavaRuntimePath + "|" + $JdkVersion + "|" + $BridgeModules) -replace '[\\/:*?"<>| ]', '-'
+    $JreCacheDir = "$ProjectRoot\dist\cache\jre\$JreCacheKey"
+
+    if (Test-Path "$JreCacheDir\bin\java.exe") {
+        Write-Host "  Reusing cached JRE (JDK $JdkVersion): $JreCacheDir"
+    } else {
+        if (Test-Path $JreCacheDir) { Remove-Item -Recurse -Force $JreCacheDir }
+        if ((Test-Path $JlinkExe) -and (Test-Path $JmodsDir)) {
+            Write-Host "Building slim Java runtime with jlink..."
+            Write-Host "  modules: $BridgeModules"
+            & $JlinkExe --add-modules $BridgeModules --strip-debug --no-header-files --no-man-pages --compress=2 --output $JreCacheDir
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$JreCacheDir\bin\java.exe")) {
+                Write-Warning "jlink failed; falling back to full JDK copy"
+                if (Test-Path $JreCacheDir) { Remove-Item -Recurse -Force $JreCacheDir }
+            }
+        }
+        if (-not (Test-Path "$JreCacheDir\bin\java.exe")) {
+            Write-Host "Copying Java runtime for Harmony official bridge..."
+            New-Item -ItemType Directory -Force -Path $JreCacheDir | Out-Null
+            Copy-Item -Path "$JavaRuntimePath\*" -Destination $JreCacheDir -Recurse -Force
         }
     }
 
-    if (-not (Test-Path "$JreTarget\bin\java.exe")) {
-        Write-Host "Copying Java runtime for Harmony official bridge..."
-        New-Item -ItemType Directory -Force -Path $JreTarget | Out-Null
-        Copy-Item -Path "$JavaRuntimePath\*" -Destination $JreTarget -Recurse -Force
+    New-Item -ItemType Directory -Force -Path $JreTarget | Out-Null
+    robocopy $JreCacheDir $JreTarget /E /MT:16 /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -ge 8) {
+        Write-Error "Failed to copy JRE into package"
+        exit 1
     }
+    $global:LASTEXITCODE = 0  # robocopy 退出码 1-7 表示复制成功，重置避免污染后续判断
 
     # 冒烟：确认打包进来的 Java 运行时可以启动
     $JavaVersionOutput = & "$JreTarget\bin\java.exe" -version 2>&1
@@ -423,17 +448,39 @@ Set-Content -Path "$PackageDir\VERSION" -Value $BuildVersion -Encoding UTF8
 Write-Host "Copying Playwright chromium..."
 $ChromiumDir = Get-ChildItem -Path "$env:LOCALAPPDATA\ms-playwright" -Filter "chromium-*" -Directory | Select-Object -First 1
 if ($ChromiumDir) {
-    Copy-Item -Path $ChromiumDir.FullName -Destination "$PackageDir\playwright\$($ChromiumDir.Name)" -Recurse
+    # Chromium 缓存：目录名含 Playwright 构建号，升级 Playwright 后键变化自动重建，无需手动清理。
+    # 首次构建做全量复制并裁剪语言包，之后每次构建只从本机缓存并行复制到发布包。
+    $ChromiumCacheDir = "$ProjectRoot\dist\cache\playwright\$($ChromiumDir.Name)"
+    $LocalesTrimMarker = "$ChromiumCacheDir\.locales-trimmed"
+    if (-not (Test-Path $LocalesTrimMarker)) {
+        if (Test-Path $ChromiumCacheDir) { Remove-Item -Recurse -Force $ChromiumCacheDir }
+        robocopy $ChromiumDir.FullName $ChromiumCacheDir /E /MT:16 /NFL /NDL /NJH /NJS | Out-Null
+        if ($LASTEXITCODE -ge 8) {
+            Write-Error "Failed to cache Playwright chromium"
+            exit 1
+        }
+        $global:LASTEXITCODE = 0
 
-    # 语言包只保留中英文：这是浏览器界面翻译（各约 0.5M，共 220 个 42M），
-    # 缺失语言回退英文，不影响网页渲染、截图和 OCR。
-    $LocalesDir = "$PackageDir\playwright\$($ChromiumDir.Name)\chrome-win64\locales"
-    if (Test-Path $LocalesDir) {
-        Get-ChildItem -Path $LocalesDir -Filter "*.pak" |
-            Where-Object { $_.Name -notin @("en-US.pak", "zh-CN.pak") } |
-            Remove-Item -Force
-        Write-Host "  Chromium locales trimmed (kept en-US, zh-CN)"
+        # 语言包只保留中英文：这是浏览器界面翻译（各约 0.5M，共 220 个 42M），
+        # 缺失语言回退英文，不影响网页渲染、截图和 OCR。
+        $LocalesDir = "$ChromiumCacheDir\chrome-win64\locales"
+        if (Test-Path $LocalesDir) {
+            Get-ChildItem -Path $LocalesDir -Filter "*.pak" |
+                Where-Object { $_.Name -notin @("en-US.pak", "zh-CN.pak") } |
+                Remove-Item -Force
+            Write-Host "  Chromium locales trimmed (kept en-US, zh-CN)"
+        }
+        New-Item -ItemType File -Path $LocalesTrimMarker -Force | Out-Null
+    } else {
+        Write-Host "  Reusing trimmed chromium cache: $ChromiumCacheDir"
     }
+
+    robocopy $ChromiumCacheDir "$PackageDir\playwright\$($ChromiumDir.Name)" /E /MT:16 /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -ge 8) {
+        Write-Error "Failed to copy Playwright chromium into package"
+        exit 1
+    }
+    $global:LASTEXITCODE = 0
 }
 
 Set-Content -Path "$PackageDir\start.bat" -Value "@echo off`nchcp 65001 >nul 2>&1`ncd /d `%~dp0`ntest-worker.exe`npause" -Encoding ASCII
