@@ -70,6 +70,7 @@ class WindowsPlatformManager(PlatformManager):
     # Windows 平台特有动作
     SUPPORTED_ACTIONS: set[str] = {
         "start_app", "stop_app", "set_resolution", "set_volume", "audio_device",
+        "set_dpi", "restore_dpi", "set_orientation", "restore_orientation",
         "right_click", "move", "paste", "scroll", "activate_window", "close_window",
         "start_recording", "stop_recording",
     }
@@ -547,6 +548,14 @@ class WindowsPlatformManager(PlatformManager):
                 result = self._action_stop_app(action)
             elif action.action_type == "set_resolution":
                 result = self._action_set_resolution(action)
+            elif action.action_type == "set_dpi":
+                result = self._action_set_dpi(action)
+            elif action.action_type == "restore_dpi":
+                result = self._action_restore_dpi(action)
+            elif action.action_type == "set_orientation":
+                result = self._action_set_orientation(action)
+            elif action.action_type == "restore_orientation":
+                result = self._action_restore_orientation(action)
             elif action.action_type == "set_volume":
                 result = self._action_set_volume(action)
             elif action.action_type == "audio_device":
@@ -688,6 +697,14 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=f"Resolution set to {width}x{height} on {monitor_desc}",
             )
+        except ImportError:
+            # 注意：import 失败时 DisplayError 尚未绑定，ImportError 分支必须在前
+            return ActionResult(
+                number=0,
+                action_type="set_resolution",
+                status=ActionStatus.FAILED,
+                error="win-control module not installed",
+            )
         except DisplayError as e:
             return ActionResult(
                 number=0,
@@ -695,12 +712,173 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.FAILED,
                 error=f"Failed to set resolution: {e}",
             )
+
+    def _action_set_dpi(self, action: Action) -> ActionResult:
+        """设置 DPI 缩放百分比（仅支持系统档位：100/125/150/175/200/225/250/300/350/400/450/500）。"""
+        scale = action.scale
+        if scale is None:
+            return ActionResult(
+                number=0,
+                action_type="set_dpi",
+                status=ActionStatus.FAILED,
+                error="scale is required",
+            )
+
+        try:
+            scale_int = int(scale)
+        except (TypeError, ValueError):
+            scale_int = None
+        if scale_int is None or scale_int < 100 or scale_int > 500:
+            return ActionResult(
+                number=0,
+                action_type="set_dpi",
+                status=ActionStatus.FAILED,
+                error="scale must be an integer between 100 and 500",
+            )
+
+        try:
+            from win_control.display import DisplayError, set_dpi
+            monitor_index = action.monitor_index
+            set_dpi(scale_int, monitor_index)
+            # 缩放变化后所有显示器几何信息失效，必须刷新缓存，
+            # 否则后续点击会按旧几何换算导致错位。
+            from worker.screen.monitor_utils import invalidate_monitors_cache
+            invalidate_monitors_cache()
+            monitor_desc = f"monitor {monitor_index}" if monitor_index else "primary monitor"
+            return ActionResult(
+                number=0,
+                action_type="set_dpi",
+                status=ActionStatus.SUCCESS,
+                output=f"DPI scale set to {scale_int}% on {monitor_desc}",
+            )
         except ImportError:
             return ActionResult(
                 number=0,
-                action_type="set_resolution",
+                action_type="set_dpi",
                 status=ActionStatus.FAILED,
                 error="win-control module not installed",
+            )
+        except DisplayError as e:
+            return ActionResult(
+                number=0,
+                action_type="set_dpi",
+                status=ActionStatus.FAILED,
+                error=f"Failed to set DPI scale: {e}",
+            )
+
+    def _action_restore_dpi(self, action: Action) -> ActionResult:
+        """恢复 DPI 缩放为 100%。"""
+        try:
+            from win_control.display import DisplayError, restore_dpi
+            monitor_index = action.monitor_index
+            restore_dpi(monitor_index)
+            # 缩放变化后所有显示器几何信息失效，必须刷新缓存。
+            from worker.screen.monitor_utils import invalidate_monitors_cache
+            invalidate_monitors_cache()
+            monitor_desc = f"monitor {monitor_index}" if monitor_index else "primary monitor"
+            return ActionResult(
+                number=0,
+                action_type="restore_dpi",
+                status=ActionStatus.SUCCESS,
+                output=f"DPI scale restored to 100% on {monitor_desc}",
+            )
+        except ImportError:
+            return ActionResult(
+                number=0,
+                action_type="restore_dpi",
+                status=ActionStatus.FAILED,
+                error="win-control module not installed",
+            )
+        except DisplayError as e:
+            return ActionResult(
+                number=0,
+                action_type="restore_dpi",
+                status=ActionStatus.FAILED,
+                error=f"Failed to restore DPI scale: {e}",
+            )
+
+    def _action_set_orientation(self, action: Action) -> ActionResult:
+        """设置显示方向（0/90/180/270 度）。"""
+        degrees = action.degrees
+        if degrees is None:
+            return ActionResult(
+                number=0,
+                action_type="set_orientation",
+                status=ActionStatus.FAILED,
+                error="degrees is required",
+            )
+
+        try:
+            degrees_int = int(degrees)
+        except (TypeError, ValueError):
+            degrees_int = None
+        if degrees_int not in (0, 90, 180, 270):
+            return ActionResult(
+                number=0,
+                action_type="set_orientation",
+                status=ActionStatus.FAILED,
+                error="degrees must be one of 0, 90, 180, 270",
+            )
+
+        try:
+            from win_control.display import DisplayError, set_orientation
+            monitor_index = action.monitor_index
+            set_orientation(degrees_int, monitor_index)
+            # 方向变化后所有显示器几何信息失效，必须刷新缓存，
+            # 否则后续点击会按旧几何换算导致错位。
+            from worker.screen.monitor_utils import invalidate_monitors_cache
+            invalidate_monitors_cache()
+            monitor_desc = f"monitor {monitor_index}" if monitor_index else "primary monitor"
+            return ActionResult(
+                number=0,
+                action_type="set_orientation",
+                status=ActionStatus.SUCCESS,
+                output=f"Orientation set to {degrees_int} degrees on {monitor_desc}",
+            )
+        except ImportError:
+            return ActionResult(
+                number=0,
+                action_type="set_orientation",
+                status=ActionStatus.FAILED,
+                error="win-control module not installed",
+            )
+        except DisplayError as e:
+            return ActionResult(
+                number=0,
+                action_type="set_orientation",
+                status=ActionStatus.FAILED,
+                error=f"Failed to set orientation: {e}",
+            )
+
+    def _action_restore_orientation(self, action: Action) -> ActionResult:
+        """恢复显示方向为 0 度（横屏）。"""
+        try:
+            from win_control.display import DisplayError, restore_orientation
+            monitor_index = action.monitor_index
+            restore_orientation(monitor_index)
+            # 方向变化后所有显示器几何信息失效，必须刷新缓存。
+            from worker.screen.monitor_utils import invalidate_monitors_cache
+            invalidate_monitors_cache()
+            monitor_desc = f"monitor {monitor_index}" if monitor_index else "primary monitor"
+            return ActionResult(
+                number=0,
+                action_type="restore_orientation",
+                status=ActionStatus.SUCCESS,
+                output=f"Orientation restored to 0 degrees on {monitor_desc}",
+            )
+        except ImportError:
+            return ActionResult(
+                number=0,
+                action_type="restore_orientation",
+                status=ActionStatus.FAILED,
+                error="win-control module not installed",
+            )
+        except DisplayError as e:
+            return ActionResult(
+                number=0,
+                action_type="restore_orientation",
+                status=ActionStatus.FAILED,
+                error=f"Failed to restore orientation: {e}",
             )
 
     def _action_set_volume(self, action: Action) -> ActionResult:
@@ -732,19 +910,19 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=f"Volume set to {volume_int}",
             )
-        except AudioError as e:
-            return ActionResult(
-                number=0,
-                action_type="set_volume",
-                status=ActionStatus.FAILED,
-                error=f"Failed to set volume: {e}",
-            )
         except ImportError:
             return ActionResult(
                 number=0,
                 action_type="set_volume",
                 status=ActionStatus.FAILED,
                 error="win-control module not installed",
+            )
+        except AudioError as e:
+            return ActionResult(
+                number=0,
+                action_type="set_volume",
+                status=ActionStatus.FAILED,
+                error=f"Failed to set volume: {e}",
             )
 
     def _action_audio_device(self, action: Action) -> ActionResult:
@@ -782,17 +960,17 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=output,
             )
-        except AudioError as e:
-            return ActionResult(
-                number=0,
-                action_type="audio_device",
-                status=ActionStatus.FAILED,
-                error=f"Failed to change device state: {e}",
-            )
         except ImportError:
             return ActionResult(
                 number=0,
                 action_type="audio_device",
                 status=ActionStatus.FAILED,
                 error="win-control module not installed",
+            )
+        except AudioError as e:
+            return ActionResult(
+                number=0,
+                action_type="audio_device",
+                status=ActionStatus.FAILED,
+                error=f"Failed to change device state: {e}",
             )

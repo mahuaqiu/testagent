@@ -121,12 +121,14 @@ class Action:
     region: list[int] | None = None       # 操作区域 [x1, y1, x2, y2]
     match_by: str | None = None           # 定位方式："title" 或 "process"
 
-    # 系统控制参数（分辨率/音量/设备）
+    # 系统控制参数（分辨率/缩放/方向/音量/设备）
     width: int | None = None              # 分辨率宽度
     height: int | None = None             # 分辨率高度
     monitor_index: int | None = None      # 显示器索引（0=主显示器）
     device: str | None = None             # 设备名称/ID（音频设备）
     state: str | None = None              # 设备状态："enable" 或 "disabled"
+    scale: int | None = None              # DPI 缩放百分比（set_dpi，如 100/125/150）
+    degrees: int | None = None            # 显示方向角度（set_orientation：0/90/180/270）
 
     # 窗口激活/关闭参数
     name: str | None = None               # 进程 exe 名称（如 "chrome.exe"），用于 activate_window/close_window
@@ -225,6 +227,8 @@ class Action:
             monitor_index=data.get("monitor_index"),
             device=data.get("device"),
             state=data.get("state"),
+            scale=data.get("scale"),
+            degrees=data.get("degrees"),
             name=data.get("name"),
             window_class=data.get("window_class") or data.get("class"),
             negate=data.get("negate", False),
@@ -314,6 +318,10 @@ class Action:
             result["device"] = self.device
         if self.state is not None:
             result["state"] = self.state
+        if self.scale is not None:
+            result["scale"] = self.scale
+        if self.degrees is not None:
+            result["degrees"] = self.degrees
         if self.name is not None:
             result["name"] = self.name
         if self.window_class is not None:

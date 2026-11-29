@@ -120,7 +120,7 @@ PlatformManager (抽象基类)
 - **移动端特有**：`unlock_screen` - 解锁屏幕（iOS/Android 专用）
 - **窗口激活**：`activate_window` - 激活窗口（Windows/Mac/Web 专用）
 - **窗口关闭**：`close_window` - 关闭窗口/弹窗（Windows/Web 专用，WM_CLOSE）
-- **Windows 系统控制**：`set_resolution`, `set_volume`, `audio_device` - 分辨率、音量、音频设备控制（Windows 专用）
+- **Windows 系统控制**：`set_resolution`, `set_dpi`, `restore_dpi`, `set_orientation`, `restore_orientation`, `set_volume`, `audio_device` - 分辨率、缩放、显示方向、音量、音频设备控制（Windows 专用）
 
 **OCR 统一匹配策略**：精确匹配 → 模糊匹配，`reg_` 前缀使用正则匹配。
 
@@ -379,6 +379,74 @@ PlatformManager (抽象基类)
 ```json
 {"action_type": "audio_device", "device": "扬声器", "state": "disabled"}
 {"action_type": "audio_device", "device": "Realtek Audio", "state": "enable"}
+```
+
+**依赖**：需要安装 `win-control` 模块（打包时自动包含）。
+
+### set_dpi 设置 DPI 缩放（Windows 专用）
+
+设置显示器 DPI 缩放百分比，用于测试不同缩放比例下的 UI 适配。仅支持系统固定档位：100/125/150/175/200/225/250/300/350/400/450/500，非档位值或超出显示器支持上限会执行失败。设置即时生效。
+
+**参数**：
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `scale` | int | ✅ | 缩放百分比（如 125） |
+| `monitor_index` | int | ❌ | 显示器索引：0=主显示器（默认），1=第二个显示器 |
+
+**使用示例**：
+```json
+{"action_type": "set_dpi", "scale": 125}
+{"action_type": "set_dpi", "scale": 150, "monitor_index": 1}
+```
+
+**依赖**：需要安装 `win-control` 模块（打包时自动包含）。
+
+### restore_dpi 恢复 DPI 缩放（Windows 专用）
+
+恢复 DPI 缩放为 100%（固定默认值，不做状态记忆）。通常与 `set_dpi` 配对使用。
+
+**参数**：
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `monitor_index` | int | ❌ | 显示器索引：0=主显示器（默认），1=第二个显示器 |
+
+**使用示例**：
+```json
+{"action_type": "restore_dpi"}
+```
+
+**依赖**：需要安装 `win-control` 模块（打包时自动包含）。
+
+### set_orientation 设置显示方向（Windows 专用）
+
+设置显示器方向，用于测试横竖屏 UI 适配。设置即时生效。
+
+**参数**：
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `degrees` | int | ✅ | 方向角度：0（横屏）/90/180/270 |
+| `monitor_index` | int | ❌ | 显示器索引：0=主显示器（默认），1=第二个显示器 |
+
+**使用示例**：
+```json
+{"action_type": "set_orientation", "degrees": 90}
+{"action_type": "set_orientation", "degrees": 180, "monitor_index": 1}
+```
+
+**依赖**：需要安装 `win-control` 模块（打包时自动包含）。
+
+### restore_orientation 恢复显示方向（Windows 专用）
+
+恢复显示方向为 0 度（横屏，固定默认值，不做状态记忆）。通常与 `set_orientation` 配对使用。
+
+**参数**：
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `monitor_index` | int | ❌ | 显示器索引：0=主显示器（默认），1=第二个显示器 |
+
+**使用示例**：
+```json
+{"action_type": "restore_orientation"}
 ```
 
 **依赖**：需要安装 `win-control` 模块（打包时自动包含）。

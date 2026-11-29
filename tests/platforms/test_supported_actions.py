@@ -55,3 +55,22 @@ def test_desktop_platforms_support_activate_window() -> None:
     assert MacPlatformManager(PlatformConfig()).is_action_supported("activate_window")
     assert not AndroidPlatformManager(PlatformConfig()).is_action_supported("activate_window")
     assert not iOSPlatformManager(PlatformConfig()).is_action_supported("activate_window")
+
+
+def test_display_control_actions_are_windows_only() -> None:
+    """缩放/方向控制契约：仅 Windows 声明，其他平台不得混入（依赖 win-control C 扩展）。"""
+    windows = WindowsPlatformManager(PlatformConfig())
+
+    for action_type in ("set_dpi", "restore_dpi", "set_orientation", "restore_orientation"):
+        assert windows.is_action_supported(action_type)
+
+    for manager in (
+        AndroidPlatformManager(PlatformConfig()),
+        iOSPlatformManager(PlatformConfig()),
+        MacPlatformManager(PlatformConfig()),
+        WebPlatformManager(PlatformConfig()),
+        HarmonyPlatformManager(PlatformConfig(), device_type="harmony_mobile"),
+        HarmonyPlatformManager(PlatformConfig(), device_type="harmony_pc"),
+    ):
+        for action_type in ("set_dpi", "restore_dpi", "set_orientation", "restore_orientation"):
+            assert not manager.is_action_supported(action_type)

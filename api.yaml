@@ -1140,6 +1140,10 @@ components:
             - set_resolution
             - set_volume
             - audio_device
+            - set_dpi
+            - restore_dpi
+            - set_orientation
+            - restore_orientation
             - start_recording
             - stop_recording
           description: |
@@ -1200,6 +1204,10 @@ components:
             - set_resolution: 设置显示器分辨率（Windows 专用）
             - set_volume: 设置系统音量（Windows 专用）
             - audio_device: 启用/停用音频设备（Windows 专用）
+            - set_dpi: 设置 DPI 缩放百分比，仅支持系统档位 100/125/150/175/200/225/250/300/350/400/450/500（Windows 专用）
+            - restore_dpi: 恢复 DPI 缩放为 100%（Windows 专用）
+            - set_orientation: 设置显示方向，0/90/180/270 度（Windows 专用）
+            - restore_orientation: 恢复显示方向为 0 度横屏（Windows 专用）
         level:
           type: string
           enum: [browser, system]
@@ -1355,7 +1363,7 @@ components:
           type: integer
           default: 0
           description: |
-            显示器索引，仅 set_resolution 动作可选：
+            显示器索引，仅 set_resolution/set_dpi/restore_dpi/set_orientation/restore_orientation 动作可选：
             - 0: 主显示器（默认）
             - 1: 第二个显示器
             - 2: 第三个显示器
@@ -1372,6 +1380,23 @@ components:
             设备状态，仅 audio_device 动作必填：
             - enable: 启用音频设备
             - disabled: 停用音频设备
+        scale:
+          type: integer
+          description: |
+            DPI 缩放百分比，仅 set_dpi 动作必填，仅支持系统固定档位：
+            - 100/125/150/175/200/225/250/300/350/400/450/500
+            - 非档位值或超出显示器支持上限会执行失败
+            示例：{"action_type": "set_dpi", "scale": 125}
+        degrees:
+          type: integer
+          enum: [0, 90, 180, 270]
+          description: |
+            显示方向角度，仅 set_orientation 动作必填：
+            - 0: 横屏（默认）
+            - 90: 竖屏（顺时针旋转 90 度）
+            - 180: 倒置
+            - 270: 竖屏（顺时针旋转 270 度）
+            示例：{"action_type": "set_orientation", "degrees": 90}
         text:
           type: string
           description: "输入/粘贴的文本内容，仅 ocr_input、input、paste 动作必填"
@@ -2219,6 +2244,32 @@ components:
   # {"action_type": "audio_device", "device": "扬声器", "state": "disabled"}
   # 示例 2: 启用 Realtek 音频设备
   # {"action_type": "audio_device", "device": "Realtek Audio", "state": "enable"}
+
+  # set_dpi - 设置 DPI 缩放（仅 Windows 平台）
+  # 用于测试不同缩放比例下的 UI 适配，仅支持系统固定档位
+  # 依赖：需要安装 win-control 模块（打包时自动包含）
+  # 示例 1: 设置主显示器缩放为 125%
+  # {"action_type": "set_dpi", "scale": 125}
+  # 示例 2: 设置第二个显示器缩放为 150%
+  # {"action_type": "set_dpi", "scale": 150, "monitor_index": 1}
+
+  # restore_dpi - 恢复 DPI 缩放为 100%（仅 Windows 平台）
+  # 直接恢复固定默认值 100%，不做状态记忆；通常与 set_dpi 配对使用
+  # 示例: 恢复主显示器缩放为 100%
+  # {"action_type": "restore_dpi"}
+
+  # set_orientation - 设置显示方向（仅 Windows 平台）
+  # 用于测试横竖屏 UI 适配，degrees 仅支持 0/90/180/270
+  # 依赖：需要安装 win-control 模块（打包时自动包含）
+  # 示例 1: 主显示器旋转为竖屏
+  # {"action_type": "set_orientation", "degrees": 90}
+  # 示例 2: 第二个显示器倒置
+  # {"action_type": "set_orientation", "degrees": 180, "monitor_index": 1}
+
+  # restore_orientation - 恢复显示方向为 0 度横屏（仅 Windows 平台）
+  # 直接恢复固定默认值 0 度，不做状态记忆；通常与 set_orientation 配对使用
+  # 示例: 恢复主显示器为横屏
+  # {"action_type": "restore_orientation"}
 
   # ---------- 录屏动作 ----------
   # start_recording - 启动录屏（仅 Windows 平台）
