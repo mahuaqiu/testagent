@@ -1269,6 +1269,10 @@ components:
               示例：连续按两次空格键 {"action_type": "press", "value": ["space", "space"]}
             - pinch: 缩放方向，"in" 表示缩小，"out" 表示放大
             - set_volume: 音量百分比（0-100）
+            - set_dpi: DPI 缩放百分比（仅系统档位 100/125/150/175/200/225/250/300/350/400/450/500）
+              示例：设置 125% 缩放 {"action_type": "set_dpi", "value": 125}
+            - set_orientation: 显示方向角度（0/90/180/270）
+              示例：旋转为竖屏 {"action_type": "set_orientation", "value": 90}
             - start_app: 应用包名或浏览器类型
               - Web: "chromium"、"firefox"、"webkit"
               - Android: 应用包名，如 "com.example.app"
@@ -1380,23 +1384,6 @@ components:
             设备状态，仅 audio_device 动作必填：
             - enable: 启用音频设备
             - disabled: 停用音频设备
-        scale:
-          type: integer
-          description: |
-            DPI 缩放百分比，仅 set_dpi 动作必填，仅支持系统固定档位：
-            - 100/125/150/175/200/225/250/300/350/400/450/500
-            - 非档位值或超出显示器支持上限会执行失败
-            示例：{"action_type": "set_dpi", "scale": 125}
-        degrees:
-          type: integer
-          enum: [0, 90, 180, 270]
-          description: |
-            显示方向角度，仅 set_orientation 动作必填：
-            - 0: 横屏（默认）
-            - 90: 竖屏（顺时针旋转 90 度）
-            - 180: 倒置
-            - 270: 竖屏（顺时针旋转 270 度）
-            示例：{"action_type": "set_orientation", "degrees": 90}
         text:
           type: string
           description: "输入/粘贴的文本内容，仅 ocr_input、input、paste 动作必填"
@@ -2246,12 +2233,12 @@ components:
   # {"action_type": "audio_device", "device": "Realtek Audio", "state": "enable"}
 
   # set_dpi - 设置 DPI 缩放（仅 Windows 平台）
-  # 用于测试不同缩放比例下的 UI 适配，仅支持系统固定档位
+  # 用于测试不同缩放比例下的 UI 适配，value 仅支持系统固定档位
   # 依赖：需要安装 win-control 模块（打包时自动包含）
   # 示例 1: 设置主显示器缩放为 125%
-  # {"action_type": "set_dpi", "scale": 125}
+  # {"action_type": "set_dpi", "value": 125}
   # 示例 2: 设置第二个显示器缩放为 150%
-  # {"action_type": "set_dpi", "scale": 150, "monitor_index": 1}
+  # {"action_type": "set_dpi", "value": 150, "monitor_index": 1}
 
   # restore_dpi - 恢复 DPI 缩放为 100%（仅 Windows 平台）
   # 直接恢复固定默认值 100%，不做状态记忆；通常与 set_dpi 配对使用
@@ -2259,12 +2246,12 @@ components:
   # {"action_type": "restore_dpi"}
 
   # set_orientation - 设置显示方向（仅 Windows 平台）
-  # 用于测试横竖屏 UI 适配，degrees 仅支持 0/90/180/270
+  # 用于测试横竖屏 UI 适配，value 仅支持 0/90/180/270
   # 依赖：需要安装 win-control 模块（打包时自动包含）
   # 示例 1: 主显示器旋转为竖屏
-  # {"action_type": "set_orientation", "degrees": 90}
+  # {"action_type": "set_orientation", "value": 90}
   # 示例 2: 第二个显示器倒置
-  # {"action_type": "set_orientation", "degrees": 180, "monitor_index": 1}
+  # {"action_type": "set_orientation", "value": 180, "monitor_index": 1}
 
   # restore_orientation - 恢复显示方向为 0 度横屏（仅 Windows 平台）
   # 直接恢复固定默认值 0 度，不做状态记忆；通常与 set_orientation 配对使用

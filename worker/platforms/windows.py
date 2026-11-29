@@ -714,14 +714,14 @@ class WindowsPlatformManager(PlatformManager):
             )
 
     def _action_set_dpi(self, action: Action) -> ActionResult:
-        """设置 DPI 缩放百分比（仅支持系统档位：100/125/150/175/200/225/250/300/350/400/450/500）。"""
-        scale = action.scale
+        """设置 DPI 缩放百分比（value 传缩放百分比，仅支持系统档位：100/125/150/175/200/225/250/300/350/400/450/500）。"""
+        scale = action.value
         if scale is None:
             return ActionResult(
                 number=0,
                 action_type="set_dpi",
                 status=ActionStatus.FAILED,
-                error="scale is required",
+                error="value (scale percent) is required",
             )
 
         try:
@@ -798,14 +798,14 @@ class WindowsPlatformManager(PlatformManager):
             )
 
     def _action_set_orientation(self, action: Action) -> ActionResult:
-        """设置显示方向（0/90/180/270 度）。"""
-        degrees = action.degrees
+        """设置显示方向（value 传角度：0/90/180/270 度）。"""
+        degrees = action.value
         if degrees is None:
             return ActionResult(
                 number=0,
                 action_type="set_orientation",
                 status=ActionStatus.FAILED,
-                error="degrees is required",
+                error="value (degrees) is required",
             )
 
         try:

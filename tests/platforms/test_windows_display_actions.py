@@ -41,7 +41,7 @@ def fake_display(monkeypatch):
 
 def test_set_dpi_success(platform, fake_display):
     module, invalidate = fake_display
-    action = Action(action_type="set_dpi", scale=125)
+    action = Action(action_type="set_dpi", value=125)
 
     result = platform.execute_action(mock.MagicMock(), action)
 
@@ -53,7 +53,7 @@ def test_set_dpi_success(platform, fake_display):
 
 def test_set_dpi_with_monitor_index(platform, fake_display):
     module, _ = fake_display
-    action = Action(action_type="set_dpi", scale=150, monitor_index=1)
+    action = Action(action_type="set_dpi", value=150, monitor_index=1)
 
     result = platform.execute_action(mock.MagicMock(), action)
 
@@ -61,10 +61,10 @@ def test_set_dpi_with_monitor_index(platform, fake_display):
     module.set_dpi.assert_called_once_with(150, 1)
 
 
-@pytest.mark.parametrize("scale", [None, 50, 999, "abc"])
-def test_set_dpi_invalid_scale(platform, fake_display, scale):
+@pytest.mark.parametrize("value", [None, 50, 999, "abc"])
+def test_set_dpi_invalid_scale(platform, fake_display, value):
     module, _ = fake_display
-    action = Action(action_type="set_dpi", scale=scale)
+    action = Action(action_type="set_dpi", value=value)
 
     result = platform.execute_action(mock.MagicMock(), action)
 
@@ -75,7 +75,7 @@ def test_set_dpi_invalid_scale(platform, fake_display, scale):
 def test_set_dpi_display_error(platform, fake_display):
     module, _ = fake_display
     module.set_dpi.side_effect = FakeDisplayError("缩放比例 110 不受支持")
-    action = Action(action_type="set_dpi", scale=110)
+    action = Action(action_type="set_dpi", value=110)
 
     result = platform.execute_action(mock.MagicMock(), action)
 
@@ -107,7 +107,7 @@ def test_restore_dpi_display_error(platform, fake_display):
 
 def test_set_orientation_success(platform, fake_display):
     module, invalidate = fake_display
-    action = Action(action_type="set_orientation", degrees=90)
+    action = Action(action_type="set_orientation", value=90)
 
     result = platform.execute_action(mock.MagicMock(), action)
 
@@ -117,10 +117,10 @@ def test_set_orientation_success(platform, fake_display):
     invalidate.assert_called_once()
 
 
-@pytest.mark.parametrize("degrees", [None, 45, -90, "abc"])
-def test_set_orientation_invalid_degrees(platform, fake_display, degrees):
+@pytest.mark.parametrize("value", [None, 45, -90, "abc"])
+def test_set_orientation_invalid_degrees(platform, fake_display, value):
     module, _ = fake_display
-    action = Action(action_type="set_orientation", degrees=degrees)
+    action = Action(action_type="set_orientation", value=value)
 
     result = platform.execute_action(mock.MagicMock(), action)
 
@@ -133,7 +133,7 @@ def test_set_orientation_display_error(platform, fake_display):
     module.set_orientation.side_effect = FakeDisplayError("SetDisplayConfig 失败")
 
     result = platform.execute_action(
-        mock.MagicMock(), Action(action_type="set_orientation", degrees=270)
+        mock.MagicMock(), Action(action_type="set_orientation", value=270)
     )
 
     assert result.status == ActionStatus.FAILED
@@ -164,9 +164,9 @@ def test_restore_orientation_display_error(platform, fake_display):
 @pytest.mark.parametrize(
     "action_type, kwargs, func_name",
     [
-        ("set_dpi", {"scale": 100}, "set_dpi"),
+        ("set_dpi", {"value": 100}, "set_dpi"),
         ("restore_dpi", {}, "restore_dpi"),
-        ("set_orientation", {"degrees": 0}, "set_orientation"),
+        ("set_orientation", {"value": 0}, "set_orientation"),
         ("restore_orientation", {}, "restore_orientation"),
     ],
 )

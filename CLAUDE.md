@@ -390,13 +390,13 @@ PlatformManager (抽象基类)
 **参数**：
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `scale` | int | ✅ | 缩放百分比（如 125） |
+| `value` | int | ✅ | 缩放百分比（如 125） |
 | `monitor_index` | int | ❌ | 显示器索引：0=主显示器（默认），1=第二个显示器 |
 
 **使用示例**：
 ```json
-{"action_type": "set_dpi", "scale": 125}
-{"action_type": "set_dpi", "scale": 150, "monitor_index": 1}
+{"action_type": "set_dpi", "value": 125}
+{"action_type": "set_dpi", "value": 150, "monitor_index": 1}
 ```
 
 **依赖**：需要安装 `win-control` 模块（打包时自动包含）。
@@ -424,13 +424,13 @@ PlatformManager (抽象基类)
 **参数**：
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `degrees` | int | ✅ | 方向角度：0（横屏）/90/180/270 |
+| `value` | int | ✅ | 方向角度：0（横屏）/90/180/270 |
 | `monitor_index` | int | ❌ | 显示器索引：0=主显示器（默认），1=第二个显示器 |
 
 **使用示例**：
 ```json
-{"action_type": "set_orientation", "degrees": 90}
-{"action_type": "set_orientation", "degrees": 180, "monitor_index": 1}
+{"action_type": "set_orientation", "value": 90}
+{"action_type": "set_orientation", "value": 180, "monitor_index": 1}
 ```
 
 **依赖**：需要安装 `win-control` 模块（打包时自动包含）。
