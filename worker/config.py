@@ -93,7 +93,7 @@ class WorkerConfig:
     discover_harmony_pc_devices: bool = False  # 是否发现鸿蒙 PC 设备
 
     # 外部服务地址
-    platform_api: str = "http://192.168.0.102:8000"
+    platform_api: str = "http://192.168.0.99:8000"
     ocr_service: str = ""
 
     # 平台配置
@@ -237,7 +237,7 @@ class WorkerConfig:
             discover_ios_devices=worker_data.get("discover_ios_devices", False),
             discover_harmony_mobile_devices=bool(worker_data.get("discover_harmony_mobile_devices", False)),
             discover_harmony_pc_devices=bool(worker_data.get("discover_harmony_pc_devices", False)),
-            platform_api=external.get("platform_api", "http://192.168.0.102:8000"),
+            platform_api=external.get("platform_api", "http://192.168.0.99:8000"),
             ocr_service=external.get("ocr_service", ""),
             platforms=platforms,
             harmony_official=harmony_official_cfg,

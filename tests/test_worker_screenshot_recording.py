@@ -244,7 +244,7 @@ def run_screenshot_window_class(host: str, port: int, class_name: str) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="Worker 截图和录制测试")
-    parser.add_argument("--host", default="192.168.0.102", help="Worker 主机地址")
+    parser.add_argument("--host", default="192.168.0.99", help="Worker 主机地址")
     parser.add_argument("--port", type=int, default=8088, help="Worker 端口")
     parser.add_argument("--platform", default="windows", choices=["windows", "web"], help="测试平台")
     parser.add_argument("--recording-duration", type=int, default=10, help="录制时长（秒）")

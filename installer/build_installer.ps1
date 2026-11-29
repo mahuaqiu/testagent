@@ -60,7 +60,7 @@ if (Test-Path $WorkerYaml) {
         $PlatformApi = $PlatformApiMatch.Matches.Groups[1].Value
         Write-Host "Platform API from config: $PlatformApi"
     } else {
-        $PlatformApi = "http://192.168.0.102:8000"
+        $PlatformApi = "http://192.168.0.99:8000"
         Write-Host "Platform API default: $PlatformApi"
     }
 
@@ -70,13 +70,13 @@ if (Test-Path $WorkerYaml) {
         $OcrService = $OcrServiceMatch.Matches.Groups[1].Value
         Write-Host "OCR Service from config: $OcrService"
     } else {
-        $OcrService = "http://192.168.0.102:9021"
+        $OcrService = "http://192.168.0.99:9021"
         Write-Host "OCR Service default: $OcrService"
     }
 } else {
     Write-Warning "worker.yaml not found, using hardcoded defaults"
-    $PlatformApi = "http://192.168.0.102:8000"
-    $OcrService = "http://192.168.0.102:9021"
+    $PlatformApi = "http://192.168.0.99:8000"
+    $OcrService = "http://192.168.0.99:9021"
 }
 
 # Check dist directory
