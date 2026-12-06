@@ -1,10 +1,7 @@
 """设备信息缓存。"""
 
-import logging
 import threading
 from typing import Any
-
-logger = logging.getLogger(__name__)
 
 
 class DeviceInfoCache:
@@ -34,8 +31,3 @@ class DeviceInfoCache:
         with self._lock:
             self._infos.setdefault(udid, info)
         return True
-
-    def clear(self) -> None:
-        """清空缓存。"""
-        with self._lock:
-            self._infos.clear()
