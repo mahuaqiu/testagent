@@ -4,12 +4,16 @@ Android 设备发现模块。
 通过 ADB 发现连接到本机的 Android 设备。
 """
 
+import logging
 import platform
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from common.utils import run_cmd
+from worker.discovery.device_info_cache import DeviceInfoCache
+
+logger = logging.getLogger(__name__)
 
 # 缓存找到的 ADB 路径
 _ADB_PATH: str | None = None
@@ -95,6 +99,17 @@ class AndroidDeviceInfo:
     cpu_abi: str
     status: str  # online / offline / unauthorized
 
+    def is_complete(self) -> bool:
+        """设备信息是否完整可缓存。
+
+        任一产品属性未取到（getprop 失败时回退为 Unknown）说明本次查询不可靠：
+        不缓存，留待下轮巡检重新查询。分辨率只用于展示，不参与判断。
+        """
+        return self.sdk_version > 0 and all(
+            value not in ("", "Unknown")
+            for value in (self.name, self.model, self.brand, self.manufacturer, self.os_version, self.cpu_abi)
+        )
+
     def to_dict(self) -> dict:
         """转换为字典。"""
         return {
@@ -114,7 +129,14 @@ class AndroidDeviceInfo:
 
 
 class AndroidDiscoverer:
-    """Android 设备发现器。"""
+    """Android 设备发现器。
+
+    设备信息（型号、系统版本等）按 UDID 缓存：每台设备只在首次发现时查询一次，
+    之后的巡检只跑 adb devices 判断连接状态，只有新设备（新 UDID）才会查询设备信息。
+    """
+
+    # UDID -> 首次发现时查询到的完整设备信息
+    _info_cache = DeviceInfoCache()
 
     @staticmethod
     def check_adb_available() -> bool:
@@ -207,14 +229,17 @@ class AndroidDiscoverer:
         except Exception:
             return ""
 
-    @staticmethod
-    def get_device_info(udid: str, status: str = "online") -> AndroidDeviceInfo | None:
+    @classmethod
+    def get_device_info(cls, udid: str, status: str = "online") -> AndroidDeviceInfo | None:
         """
         获取设备详细信息。
 
+        已缓存完整信息的在线设备直接返回缓存，不执行查询命令；首次发现或上次
+        信息不完整的设备才查询设备，查到完整信息后写入缓存。
+
         Args:
             udid: 设备 UDID
-            status: 设备状态
+            status: 设备状态（adb devices 输出的状态列）
 
         Returns:
             AndroidDeviceInfo | None: 设备信息
@@ -235,6 +260,10 @@ class AndroidDiscoverer:
                 status="offline" if status == "offline" else status,
             )
 
+        cached = cls.get_cached_device_info(udid)
+        if cached is not None:
+            return replace(cached, status="online")
+
         try:
             # 获取设备属性
             model = AndroidDiscoverer.get_device_property(udid, "ro.product.model")
@@ -254,7 +283,7 @@ class AndroidDiscoverer:
             # 获取分辨率
             resolution = AndroidDiscoverer.get_resolution(udid)
 
-            return AndroidDeviceInfo(
+            info = AndroidDeviceInfo(
                 udid=udid,
                 name=name or "Unknown",
                 model=model or "Unknown",
@@ -269,6 +298,15 @@ class AndroidDiscoverer:
             )
         except Exception:
             return None
+
+        if cls._info_cache.remember(udid, info):
+            logger.info(f"Android 设备 [{udid}] 信息已缓存，后续巡检不再查询设备信息")
+        return info
+
+    @classmethod
+    def get_cached_device_info(cls, udid: str) -> AndroidDeviceInfo | None:
+        """返回已缓存的设备信息，不执行任何查询；未缓存返回 None。"""
+        return cls._info_cache.get(udid)
 
     @staticmethod
     def get_resolution(udid: str) -> str:

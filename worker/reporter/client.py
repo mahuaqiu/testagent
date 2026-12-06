@@ -49,6 +49,7 @@ class Reporter:
         version: str | None = None,
         config_version: str | None = None,
         scripts: dict[str, str] | None = None,
+        device_versions: dict[str, str | dict[str, str]] | None = None,
     ) -> bool:
         """
         调用设备注册接口（新格式）。
@@ -60,6 +61,8 @@ class Reporter:
             version: 机器版本（可选）
             config_version: 配置版本（可选）
             scripts: 脚本版本信息（可选）
+            device_versions: 设备系统版本号（可选），宿主机平台为版本字符串，
+                带 SN 的平台为 {device_id: 版本号}
 
         Returns:
             bool: 注册是否成功
@@ -78,6 +81,7 @@ class Reporter:
                 "devices": devices,
                 "config_version": config_version,
                 "scripts": scripts or {},
+                "device_versions": device_versions or {},
             }
 
             response = self._client.post(

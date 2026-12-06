@@ -27,6 +27,14 @@ from worker.devices.models import DeviceRecord
 from worker.discovery.android import AndroidDeviceInfo, AndroidDiscoverer
 from worker.discovery.host import HostDiscoverer, HostInfo
 from worker.discovery.ios import iOSDeviceInfo, iOSDiscoverer
+from worker.discovery.version import (
+    HOST_KEY,
+    HOST_PLATFORMS,
+    UNKNOWN_VERSION,
+    DeviceVersionCache,
+    query_device_version,
+    query_host_version,
+)
 from worker.platforms.android import AndroidPlatformManager
 from worker.platforms.base import PlatformManager
 from worker.platforms.harmony import HarmonyPlatformManager
@@ -99,6 +107,9 @@ class Worker:
         # 设备信息
         self.android_devices: list[AndroidDeviceInfo] = []
         self.ios_devices: list[iOSDeviceInfo] = []
+
+        # 设备版本号缓存：Worker 生命周期内每台设备只查询一次，上报沿用缓存
+        self.device_versions = DeviceVersionCache()
 
         # 平台管理器
         self.platform_managers: dict[str, PlatformManager] = {}
@@ -536,6 +547,7 @@ class Worker:
                 version=self._get_version(),
                 config_version=self.config.config_version,
                 scripts=get_all_script_versions(),
+                device_versions=self._build_device_versions(devices_payload),
             )
 
     def _build_registration_payloads(
@@ -565,6 +577,40 @@ class Worker:
                 add(self.config.get_namespace(platform, device_id), platform, device_id)
 
         return payloads
+
+    def _get_host_version(self) -> str | None:
+        """获取宿主机系统版本（Worker 生命周期内只查询一次）。"""
+        os_type = self.host_info.os_type if self.host_info else HostDiscoverer.get_os_type()
+        return self.device_versions.get_or_query(
+            HOST_KEY, lambda: query_host_version(os_type)
+        )
+
+    def _get_device_version(self, platform: str, device_id: str) -> str | None:
+        """获取设备版本号（Worker 生命周期内每台设备只查询一次）。"""
+        return self.device_versions.get_or_query(
+            (platform, device_id),
+            lambda: query_device_version(platform, device_id),
+        )
+
+    def _build_device_versions(
+        self,
+        devices_payload: dict[str, list[str]],
+    ) -> dict[str, str | dict[str, str]]:
+        """汇总注册请求内各设备的版本号，结构与 device_namespaces 一致。
+
+        宿主机平台（windows/web/mac）为宿主机系统版本字符串；带 SN 的平台为
+        {device_id: 版本号}。查询或解析失败的上报 UNKNOWN_VERSION。
+        """
+        versions: dict[str, str | dict[str, str]] = {}
+        for platform, device_ids in devices_payload.items():
+            if platform in HOST_PLATFORMS:
+                versions[platform] = self._get_host_version() or UNKNOWN_VERSION
+            else:
+                versions[platform] = {
+                    device_id: self._get_device_version(platform, device_id) or UNKNOWN_VERSION
+                    for device_id in device_ids
+                }
+        return versions
 
     def _stop_device_monitor(self) -> None:
         """停止设备监控线程。"""

@@ -8,6 +8,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
+from worker.discovery.device_info_cache import DeviceInfoCache
+
 if TYPE_CHECKING:
     from worker.platforms.go_ios_client import GoIOSClient
 
@@ -71,6 +73,14 @@ class iOSDeviceInfo:  # noqa: N801 -- iOS 为 Apple 品牌大小写
     resolution: str
     status: str
 
+    def is_complete(self) -> bool:
+        """设备信息是否完整可缓存。
+
+        机型或系统版本未取到（go-ios 未返回时回退为 Unknown）说明本次查询不可靠：
+        不缓存，留待下轮巡检重新查询。分辨率由机型表推断，不参与判断。
+        """
+        return all(value not in ("", "Unknown") for value in (self.product_type, self.os_version))
+
     def to_dict(self) -> dict:
         """转换为字典。"""
         return {
@@ -87,9 +97,16 @@ class iOSDeviceInfo:  # noqa: N801 -- iOS 为 Apple 品牌大小写
 
 
 class iOSDiscoverer:  # noqa: N801 -- iOS 为 Apple 品牌大小写
-    """iOS 设备发现器。"""
+    """iOS 设备发现器。
+
+    设备信息（机型、系统版本等）按 UDID 缓存：每台设备只在首次发现时查询一次，
+    之后的巡检只跑 go-ios list 判断连接状态，只有新设备（新 UDID）才会查询设备信息。
+    """
 
     _go_ios_client: Optional["GoIOSClient"] = None
+
+    # UDID -> 首次发现时查询到的完整设备信息
+    _info_cache = DeviceInfoCache()
 
     @classmethod
     def set_go_ios_client(cls, client: "GoIOSClient") -> None:
@@ -123,9 +140,14 @@ class iOSDiscoverer:  # noqa: N801 -- iOS 为 Apple 品牌大小写
         """根据设备型号推断分辨率。"""
         return IOS_RESOLUTION_MAP.get(product_type, "Unknown")
 
-    @staticmethod
-    def get_device_info(udid: str, status: str = "online") -> iOSDeviceInfo | None:
-        """获取设备详细信息。"""
+    @classmethod
+    def get_device_info(cls, udid: str, status: str = "online") -> iOSDeviceInfo | None:
+        """
+        获取设备详细信息。
+
+        已缓存完整信息的在线设备直接返回缓存，不执行查询；首次发现或上次信息
+        不完整的设备才查询设备，查到完整信息后写入缓存。
+        """
         if status == "offline":
             return iOSDeviceInfo(
                 udid=udid,
@@ -141,12 +163,16 @@ class iOSDiscoverer:  # noqa: N801 -- iOS 为 Apple 品牌大小写
         if not iOSDiscoverer._go_ios_client:
             return None
 
+        cached = cls.get_cached_device_info(udid)
+        if cached is not None:
+            return cached
+
         try:
             info = iOSDiscoverer._go_ios_client.get_device_info(udid)
             if not info:
                 return None
             product_type = info.get("model", "Unknown")
-            return iOSDeviceInfo(
+            device_info = iOSDeviceInfo(
                 udid=udid,
                 name=info.get("name", "Unknown"),
                 model=IOS_DEVICE_MODELS.get(product_type, product_type),
@@ -159,6 +185,15 @@ class iOSDiscoverer:  # noqa: N801 -- iOS 为 Apple 品牌大小写
         except Exception as e:
             logger.error(f"Failed to get device info for {udid}: {e}")
             return None
+
+        if cls._info_cache.remember(udid, device_info):
+            logger.info(f"iOS 设备 [{udid}] 信息已缓存，后续巡检不再查询设备信息")
+        return device_info
+
+    @classmethod
+    def get_cached_device_info(cls, udid: str) -> iOSDeviceInfo | None:
+        """返回已缓存的设备信息，不执行任何查询；未缓存返回 None。"""
+        return cls._info_cache.get(udid)
 
     @classmethod
     def discover(cls) -> list[iOSDeviceInfo]:
