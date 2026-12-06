@@ -20,7 +20,10 @@ from worker.actions.base import (
     _parse_row_tolerance,
     _region_b64,
 )
-from worker.actions.failure import format_find_failure
+from worker.actions.failure import (
+    build_find_diagnostic,
+    build_text_not_found_diagnostic,
+)
 from worker.actions.spec import ActionTimedOutError
 from worker.task import Action, ActionResult, ActionStatus
 
@@ -67,7 +70,7 @@ class ImageClickAction(BaseActionExecutor):
         )
 
         if not position:
-            error_msg, error_type = format_find_failure(
+            diagnostic = build_find_diagnostic(
                 self._get_last_failure(platform), "",
                 threshold=threshold, index=index, kind="image",
             )
@@ -75,8 +78,9 @@ class ImageClickAction(BaseActionExecutor):
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
                 ocr_info=self._get_last_ocr_info(platform),
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
@@ -183,11 +187,18 @@ class ImageWaitAction(BaseActionExecutor):
 
             self._wait(action, loop_interval)
 
+        diagnostic = build_find_diagnostic(
+            self._get_last_failure(platform), "", threshold=threshold,
+            index=index, kind="image",
+        )
+        diagnostic["message"] = f"{diagnostic['message']}（等待超时）"
         return ActionResult(
             number=0,
             action_type=self.name,
             status=ActionStatus.FAILED,
-            error="Image not appeared within timeout",
+            error=diagnostic["message"],
+            error_type=diagnostic["error_type"],
+            diagnostic=diagnostic,
             ocr_info=self._get_last_ocr_info(platform),
             region_screenshot=_region_b64(
                 self._crop_region(platform.take_screenshot(context), action.region)
@@ -242,11 +253,18 @@ class ImageAssertAction(BaseActionExecutor):
                 if action.negate:
                     # negate=true: 要求图像不存在，发现即失败
                     if position:
+                        diagnostic = {
+                            "message": "发现了预期不存在的图片",
+                            "error_type": "其他",
+                            "threshold": threshold,
+                        }
                         return ActionResult(
                             number=0,
                             action_type=self.name,
                             status=ActionStatus.FAILED,
-                            error="Image found but expected not exist",
+                            error=diagnostic["message"],
+                            error_type=diagnostic["error_type"],
+                            diagnostic=diagnostic,
                             region_screenshot=_region_b64(screenshot, bool(action.region)),
                         )
                 else:
@@ -276,7 +294,7 @@ class ImageAssertAction(BaseActionExecutor):
                 status=ActionStatus.SUCCESS,
                 output="Image not found as expected",
             )
-        error_msg, error_type = format_find_failure(
+        diagnostic = build_find_diagnostic(
             self._get_last_failure(platform), "",
             threshold=threshold, index=index, kind="image",
         )
@@ -284,8 +302,9 @@ class ImageAssertAction(BaseActionExecutor):
             number=0,
             action_type=self.name,
             status=ActionStatus.FAILED,
-            error=error_msg,
-            error_type=error_type,
+            error=diagnostic["message"],
+            error_type=diagnostic["error_type"],
+            diagnostic=diagnostic,
             region_screenshot=_region_b64(last_screenshot, bool(action.region)),
         )
 
@@ -343,7 +362,7 @@ class ImageClickNearTextAction(BaseActionExecutor):
         )
 
         if not match:
-            error_msg, error_type = format_find_failure(
+            diagnostic = build_find_diagnostic(
                 self._get_last_failure(platform), action.value,
                 threshold=threshold, kind="image",
             )
@@ -351,8 +370,9 @@ class ImageClickNearTextAction(BaseActionExecutor):
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
                 ocr_info=self._get_last_ocr_info(platform),
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
@@ -419,7 +439,7 @@ class ImageMoveAction(BaseActionExecutor):
         )
 
         if not position:
-            error_msg, error_type = format_find_failure(
+            diagnostic = build_find_diagnostic(
                 self._get_last_failure(platform), "",
                 threshold=threshold, index=index, kind="image",
             )
@@ -427,8 +447,9 @@ class ImageMoveAction(BaseActionExecutor):
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
                 ocr_info=self._get_last_ocr_info(platform),
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
@@ -495,7 +516,7 @@ class ImageDoubleClickAction(BaseActionExecutor):
         )
 
         if not position:
-            error_msg, error_type = format_find_failure(
+            diagnostic = build_find_diagnostic(
                 self._get_last_failure(platform), "",
                 threshold=threshold, index=index, kind="image",
             )
@@ -503,8 +524,9 @@ class ImageDoubleClickAction(BaseActionExecutor):
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
                 ocr_info=self._get_last_ocr_info(platform),
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
@@ -571,14 +593,22 @@ class OcrClickSameRowImageAction(BaseActionExecutor):
         # 定位锚点文本（使用降级匹配策略）
         anchor_index = action.anchor_index if action.anchor_index is not None else 0
         anchor_position = self._find_text_with_fallback(platform, screenshot, action.anchor_text, anchor_index, action.match_mode)
+        anchor_ocr_info = self._get_last_ocr_info(platform)
 
         if not anchor_position:
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.anchor_text, anchor_ocr_info,
+                index=anchor_index,
+            )
+            diagnostic["message"] = f"同行锚点未找到：{diagnostic['message']}"
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=f"Anchor text not found: {action.anchor_text}" + (f" at index {anchor_index}" if anchor_index > 0 else ""),
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=anchor_ocr_info,
             )
 
         anchor_x, anchor_y = anchor_position
@@ -608,12 +638,19 @@ class OcrClickSameRowImageAction(BaseActionExecutor):
         )
 
         if not target_position:
+            diagnostic = build_find_diagnostic(
+                self._get_last_failure(platform), "", threshold=threshold,
+                index=target_index, kind="image",
+            )
+            diagnostic["message"] = f"同行图片未找到：{diagnostic['message']}"
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=f"Target image not found in row of \"{action.anchor_text}\"" + (f" at target_index {target_index}" if target_index > 0 else ""),
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=anchor_ocr_info,
                 region_screenshot=_image_to_base64(cropped),
             )
 
@@ -639,7 +676,7 @@ class OcrClickSameRowImageAction(BaseActionExecutor):
             action_type=self.name,
             status=ActionStatus.SUCCESS,
             output=f"Clicked at ({x}, {y}) in row of \"{action.anchor_text}\"",
-            ocr_info=self._get_last_ocr_info(platform),
+            ocr_info=anchor_ocr_info,
             timestamp=_get_timestamp(),
         )
 
@@ -692,14 +729,22 @@ class OcrCheckSameRowImageAction(BaseActionExecutor):
         # 定位锚点文本（使用降级匹配策略）
         anchor_index = action.anchor_index if action.anchor_index is not None else 0
         anchor_position = self._find_text_with_fallback(platform, screenshot, action.anchor_text, anchor_index, action.match_mode)
+        anchor_ocr_info = self._get_last_ocr_info(platform)
 
         if not anchor_position:
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.anchor_text, anchor_ocr_info,
+                index=anchor_index,
+            )
+            diagnostic["message"] = f"同行锚点未找到：{diagnostic['message']}"
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=f"Anchor text not found: {action.anchor_text}" + (f" at index {anchor_index}" if anchor_index > 0 else ""),
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=anchor_ocr_info,
             )
 
         anchor_x, anchor_y = anchor_position
@@ -728,6 +773,13 @@ class OcrCheckSameRowImageAction(BaseActionExecutor):
         import json
         exists = target_position is not None
         output_data = {"exists": exists}
+        diagnostic = None
+        if not exists:
+            diagnostic = build_find_diagnostic(
+                self._get_last_failure(platform), "", threshold=threshold,
+                index=target_index, kind="image",
+            )
+            diagnostic["message"] = f"同行图片未找到：{diagnostic['message']}"
 
         # 如果找到目标，计算坐标并返回
         if exists:
@@ -746,7 +798,9 @@ class OcrCheckSameRowImageAction(BaseActionExecutor):
             action_type=self.name,
             status=ActionStatus.SUCCESS,
             output=json.dumps(output_data),
-            ocr_info=self._get_last_ocr_info(platform),
+            error_type=diagnostic.get("error_type") if diagnostic else None,
+            diagnostic=diagnostic,
+            ocr_info=anchor_ocr_info,
             # 找不到时附带区域截图，便于在报告中定位问题
             region_screenshot=_image_to_base64(cropped) if not exists else None,
         )
@@ -800,9 +854,17 @@ class ImageExistAction(BaseActionExecutor):
         # 返回结果（始终 SUCCESS，通过 output 返回存在性）
         import json
         exists = position is not None
+        diagnostic = None
+        if not exists:
+            diagnostic = build_find_diagnostic(
+                self._get_last_failure(platform), "", threshold=threshold,
+                index=index, kind="image",
+            )
         return ActionResult(
             number=0,
             action_type=self.name,
             status=ActionStatus.SUCCESS,
             output=json.dumps({"exists": exists}),
+            error_type=diagnostic.get("error_type") if diagnostic else None,
+            diagnostic=diagnostic,
         )

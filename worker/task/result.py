@@ -50,6 +50,7 @@ class ActionResult:
     stderr: str | None = None     # 标准错误
     # OCR 失败时的信息
     ocr_info: list[dict[str, Any]] | None = None  # OCR 识别信息列表
+    diagnostic: dict[str, Any] | None = None  # 查找失败原因与匹配分数
     # 区域截图（same_row 等使用裁剪区域时，附带裁剪后的小图）
     region_screenshot: str | None = None  # base64，失败时的裁剪区域截图
     # 点击类动作时间戳
@@ -74,6 +75,7 @@ class ActionResult:
             stdout=data.get("stdout"),
             stderr=data.get("stderr"),
             ocr_info=data.get("ocr_info"),
+            diagnostic=data.get("diagnostic"),
             region_screenshot=data.get("region_screenshot"),
             timestamp=data.get("timestamp"),
             artifacts=data.get("artifacts", []),
@@ -105,6 +107,8 @@ class ActionResult:
             result["stderr"] = self.stderr
         if self.ocr_info is not None:
             result["ocr_info"] = self.ocr_info
+        if self.diagnostic is not None:
+            result["diagnostic"] = self.diagnostic
         if self.region_screenshot is not None:
             result["region_screenshot"] = self.region_screenshot
         if self.timestamp is not None:

@@ -166,6 +166,7 @@ class OCRClient:
             "http_status": response.get("http_status"),
             "not_found_reason": response.get("not_found_reason"),
             "best_confidence": response.get("best_confidence"),
+            "best_color_confidence": response.get("best_color_confidence"),
             "nearest_distance": response.get("nearest_distance"),
         }
         return self._last_failure

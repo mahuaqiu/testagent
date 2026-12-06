@@ -8,6 +8,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from worker.actions.base import BaseActionExecutor
+from worker.actions.failure import build_find_diagnostic, build_text_not_found_diagnostic
 from worker.task import Action, ActionResult, ActionStatus
 
 if TYPE_CHECKING:
@@ -62,6 +63,12 @@ class OcrGetPositionExecutor(BaseActionExecutor):
 
         # 转换为列表格式 [[x1, y1], [x2, y2], ...]
         positions_list = [[p[0], p[1]] for p in positions]
+        ocr_info = self._get_last_ocr_info(platform)
+        diagnostic = None
+        if not positions_list:
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), str(action.value), ocr_info or []
+            )
 
         logger.info(f"Found {len(positions_list)} positions for text: \"{action.value}\"")
 
@@ -70,7 +77,9 @@ class OcrGetPositionExecutor(BaseActionExecutor):
             action_type=self.name,
             status=ActionStatus.SUCCESS,
             output={"positions": positions_list},
-            ocr_info=self._get_last_ocr_info(platform),
+            error_type=diagnostic.get("error_type") if diagnostic else None,
+            diagnostic=diagnostic,
+            ocr_info=ocr_info,
         )
 
 
@@ -117,6 +126,12 @@ class ImageGetPositionExecutor(BaseActionExecutor):
 
         # 转换为列表格式 [[x1, y1], [x2, y2], ...]
         positions_list = [[p[0], p[1]] for p in positions]
+        diagnostic = None
+        if not positions_list:
+            diagnostic = build_find_diagnostic(
+                self._get_last_failure(platform), "", threshold=threshold,
+                kind="image",
+            )
 
         logger.info(f"Found {len(positions_list)} image positions with threshold={threshold}")
 
@@ -125,4 +140,6 @@ class ImageGetPositionExecutor(BaseActionExecutor):
             action_type=self.name,
             status=ActionStatus.SUCCESS,
             output={"positions": positions_list},
+            error_type=diagnostic.get("error_type") if diagnostic else None,
+            diagnostic=diagnostic,
         )

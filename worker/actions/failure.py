@@ -54,17 +54,30 @@ def format_find_failure(
 
     reason = failure.get("not_found_reason")
     best = failure.get("best_confidence")
+    best_color = failure.get("best_color_confidence")
 
     if reason == "color_check_failed":
+        details = []
         if best is not None:
-            return (
-                f"未找到目标图片{img_name}：灰度相似度 {best:.2f} 达标，但颜色校验未通过{suffix}",
-                "颜色校验未通过",
-            )
-        return (f"未找到目标图片{img_name}：颜色校验未通过{suffix}", "颜色校验未通过")
+            gray_text = f"灰度相似度 {best:.2f} 达标"
+            if threshold is not None:
+                gray_text += f"（阈值 {threshold:.2f}）"
+            details.append(gray_text)
+        if best_color is not None:
+            color_text = f"颜色相似度 {best_color:.2f} 未达标"
+            if threshold is not None:
+                color_text += f"（阈值 {threshold:.2f}）"
+            details.append(color_text)
+        elif best is not None:
+            details.append("颜色校验未通过")
+        else:
+            details.append("颜色校验未通过")
+        return (f"未找到目标图片{img_name}：" + "；".join(details) + suffix, "颜色校验未通过")
 
     if reason == "distance_exceeded":
         distance = failure.get("nearest_distance")
+        if distance is None:
+            return (f"未找到{img_name}附近的图片：最近候选超出距离上限{suffix}", "距离超限")
         return (
             f"未找到{img_name}附近的图片：最近候选距离 {distance:.0f}px，超过上限{suffix}",
             "距离超限",
@@ -82,7 +95,7 @@ def format_find_failure(
             return (f"未找到目标图片{img_name}（模板与屏幕内容不匹配）{suffix}", "其他")
         return (f"未找到目标图片{text_name}{suffix}", "相似度不足")
 
-    # 未命中但无细分原因（旧版服务）：有数值时报"差多少"
+    # 未命中但无细分原因（旧版服务）：有数值时同时展示相似度和阈值
     if kind == "image":
         if best is not None and threshold is not None:
             return (
@@ -92,3 +105,47 @@ def format_find_failure(
         return (f"未找到目标图片{img_name}{suffix}", "相似度不足")
 
     return (f"未找到文本{text_name}{suffix}", "文本未找到")
+
+
+def build_find_diagnostic(
+    failure: dict | None,
+    target: str,
+    threshold: float | None = None,
+    index: int = 0,
+    kind: str = "text",
+) -> dict:
+    """构造报告使用的失败原因和匹配分数。"""
+    message, error_type = format_find_failure(
+        failure, target, threshold=threshold, index=index, kind=kind
+    )
+    diagnostic = {"message": message, "error_type": error_type}
+    if threshold is not None:
+        diagnostic["threshold"] = threshold
+    if failure:
+        for key in (
+            "not_found_reason",
+            "best_confidence",
+            "best_color_confidence",
+            "nearest_distance",
+        ):
+            value = failure.get(key)
+            if value is not None:
+                diagnostic[key] = value
+    return diagnostic
+
+
+def build_text_not_found_diagnostic(
+    failure: dict | None,
+    target: str,
+    ocr_info: list | None,
+    index: int = 0,
+) -> dict:
+    """区分 OCR 服务故障、空识别和识别到文字但目标未出现。"""
+    if failure and failure.get("status") == "error":
+        selected = failure
+    else:
+        selected = {
+            "status": "success",
+            "not_found_reason": "no_text_recognized" if not ocr_info else "text_not_found",
+        }
+    return build_find_diagnostic(selected, target, index=index, kind="text")

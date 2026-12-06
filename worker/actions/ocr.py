@@ -23,7 +23,10 @@ from worker.actions.base import (
     _parse_row_tolerance,
     _region_b64,
 )
-from worker.actions.failure import format_find_failure
+from worker.actions.failure import (
+    build_find_diagnostic,
+    build_text_not_found_diagnostic,
+)
 from worker.actions.spec import ActionTimedOutError
 from worker.task import Action, ActionResult, ActionStatus
 
@@ -62,17 +65,18 @@ class OcrClickAction(BaseActionExecutor):
         )
 
         if not position:
-            error_msg, error_type = format_find_failure(
-                self._get_last_failure(platform), action.value,
-                index=index, kind="text",
+            ocr_info = self._get_last_ocr_info(platform)
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.value, ocr_info, index=index
             )
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=ocr_info,
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
 
@@ -134,17 +138,18 @@ class OcrInputAction(BaseActionExecutor):
         )
 
         if not position:
-            error_msg, error_type = format_find_failure(
-                self._get_last_failure(platform), action.value,
-                index=index, kind="text",
+            ocr_info = self._get_last_ocr_info(platform)
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.value, ocr_info, index=index
             )
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=ocr_info,
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
 
@@ -246,12 +251,19 @@ class OcrWaitAction(BaseActionExecutor):
 
             self._wait(action, loop_interval)
 
+        ocr_info = self._get_last_ocr_info(platform)
+        diagnostic = build_text_not_found_diagnostic(
+            self._get_last_failure(platform), action.value, ocr_info
+        )
+        diagnostic["message"] = f"{diagnostic['message']}（等待超时）"
         return ActionResult(
             number=0,
             action_type=self.name,
             status=ActionStatus.FAILED,
-            error=f"Text not appeared within timeout: {action.value}",
-            ocr_info=self._get_last_ocr_info(platform),
+            error=diagnostic["message"],
+            error_type=diagnostic["error_type"],
+            diagnostic=diagnostic,
+            ocr_info=ocr_info,
             region_screenshot=_region_b64(
                 self._crop_region(platform.take_screenshot(context), action.region)
                 if action.region else None,
@@ -292,6 +304,7 @@ class OcrAssertAction(BaseActionExecutor):
         last_screenshot = None
         found: list[str] = []
         not_found: list[str] = []
+        ocr_results = []
         try:
             while True:
                 # 获取截图并 OCR 识别（每轮识别一次）
@@ -311,11 +324,18 @@ class OcrAssertAction(BaseActionExecutor):
                 if action.negate:
                     # negate=true: 要求所有文字都不存在，发现即失败
                     if found:
+                        diagnostic = {
+                            "message": f"发现了预期不存在的文字: {found}",
+                            "error_type": "其他",
+                            "recognized_texts": [t.text for t in ocr_results],
+                        }
                         return ActionResult(
                             number=0,
                             action_type=self.name,
                             status=ActionStatus.FAILED,
-                            error=f"Texts found but expected not exist: {found}",
+                            error=diagnostic["message"],
+                            error_type=diagnostic["error_type"],
+                            diagnostic=diagnostic,
                             ocr_info=self._get_last_ocr_info(platform),
                             region_screenshot=_region_b64(screenshot, bool(action.region)),
                         )
@@ -348,11 +368,21 @@ class OcrAssertAction(BaseActionExecutor):
                 output=f"All texts not found as expected: {texts}",
                 ocr_info=self._get_last_ocr_info(platform),
             )
+        failure = self._get_last_failure(platform)
+        if not failure or failure.get("status") != "error":
+            failure = {
+                "status": "success",
+                "not_found_reason": "no_text_recognized" if not ocr_results else "text_not_found",
+            }
+        target = ", ".join(str(item) for item in not_found)
+        diagnostic = build_find_diagnostic(failure, target, kind="text")
         return ActionResult(
             number=0,
             action_type=self.name,
             status=ActionStatus.FAILED,
-            error=f"Texts not found: {not_found}",
+            error=diagnostic["message"],
+            error_type=diagnostic["error_type"],
+            diagnostic=diagnostic,
             ocr_info=self._get_last_ocr_info(platform),
             region_screenshot=_region_b64(last_screenshot, bool(action.region)),
         )
@@ -382,6 +412,12 @@ class OcrGetTextAction(BaseActionExecutor):
         texts = platform.ocr_client.recognize(screenshot)
 
         all_text = " ".join([t.text for t in texts])
+        diagnostic = None
+        if not all_text:
+            failure = self._get_last_failure(platform)
+            if not failure or failure.get("status") != "error":
+                failure = {"status": "success", "not_found_reason": "no_text_recognized"}
+            diagnostic = build_find_diagnostic(failure, "", kind="text")
 
         return ActionResult(
             number=0,
@@ -389,6 +425,7 @@ class OcrGetTextAction(BaseActionExecutor):
             status=ActionStatus.SUCCESS,
             output=all_text,
             ocr_info=self._get_last_ocr_info(platform),
+            diagnostic=diagnostic,
         )
 
 
@@ -421,17 +458,18 @@ class OcrMoveAction(BaseActionExecutor):
         )
 
         if not position:
-            error_msg, error_type = format_find_failure(
-                self._get_last_failure(platform), action.value,
-                index=index, kind="text",
+            ocr_info = self._get_last_ocr_info(platform)
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.value, ocr_info, index=index
             )
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=ocr_info,
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
 
@@ -489,17 +527,18 @@ class OcrDoubleClickAction(BaseActionExecutor):
         position = self._find_text_with_fallback(platform, screenshot, action.value, index)
 
         if not position:
-            error_msg, error_type = format_find_failure(
-                self._get_last_failure(platform), action.value,
-                index=index, kind="text",
+            ocr_info = self._get_last_ocr_info(platform)
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.value, ocr_info, index=index
             )
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=error_msg,
-                error_type=error_type,
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=ocr_info,
                 region_screenshot=_region_b64(screenshot, bool(action.region)),
             )
 
@@ -569,12 +608,20 @@ class OcrClickSameRowTextAction(BaseActionExecutor):
         anchor_position = self._find_text_with_fallback(platform, screenshot, action.anchor_text, anchor_index, action.match_mode)
 
         if not anchor_position:
+            ocr_info = self._get_last_ocr_info(platform)
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.anchor_text, ocr_info,
+                index=anchor_index,
+            )
+            diagnostic["message"] = f"同行锚点未找到：{diagnostic['message']}"
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=f"Anchor text not found: {action.anchor_text}" + (f" at index {anchor_index}" if anchor_index > 0 else ""),
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=ocr_info,
             )
 
         anchor_x, anchor_y = anchor_position
@@ -601,12 +648,20 @@ class OcrClickSameRowTextAction(BaseActionExecutor):
         target_position = self._find_text_with_fallback(platform, cropped_bytes, action.value, target_index, action.match_mode)
 
         if not target_position:
+            ocr_info = self._get_last_ocr_info(platform)
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.value, ocr_info,
+                index=target_index,
+            )
+            diagnostic["message"] = f"同行目标未找到：{diagnostic['message']}"
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=f"Target text not found in row of \"{action.anchor_text}\": {action.value}" + (f" at target_index {target_index}" if target_index > 0 else ""),
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=ocr_info,
                 region_screenshot=_image_to_base64(cropped),
             )
 
@@ -680,12 +735,20 @@ class OcrCheckSameRowTextAction(BaseActionExecutor):
         anchor_position = self._find_text_with_fallback(platform, screenshot, action.anchor_text, anchor_index, action.match_mode)
 
         if not anchor_position:
+            ocr_info = self._get_last_ocr_info(platform)
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.anchor_text, ocr_info,
+                index=anchor_index,
+            )
+            diagnostic["message"] = f"同行锚点未找到：{diagnostic['message']}"
             return ActionResult(
                 number=0,
                 action_type=self.name,
                 status=ActionStatus.FAILED,
-                error=f"Anchor text not found: {action.anchor_text}" + (f" at index {anchor_index}" if anchor_index > 0 else ""),
-                ocr_info=self._get_last_ocr_info(platform),
+                error=diagnostic["message"],
+                error_type=diagnostic["error_type"],
+                diagnostic=diagnostic,
+                ocr_info=ocr_info,
             )
 
         anchor_x, anchor_y = anchor_position
@@ -710,6 +773,13 @@ class OcrCheckSameRowTextAction(BaseActionExecutor):
         # 返回结果（始终 SUCCESS，通过 output 返回存在性）
         exists = target_position is not None
         output_data = {"exists": exists}
+        ocr_info = self._get_last_ocr_info(platform)
+        diagnostic = None
+        if not exists:
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.value,
+                ocr_info or [], index=target_index,
+            )
 
         # 如果找到目标，计算坐标并返回
         if exists:
@@ -728,7 +798,9 @@ class OcrCheckSameRowTextAction(BaseActionExecutor):
             action_type=self.name,
             status=ActionStatus.SUCCESS,
             output=json.dumps(output_data),
-            ocr_info=self._get_last_ocr_info(platform),
+            error_type=diagnostic.get("error_type") if diagnostic else None,
+            diagnostic=diagnostic,
+            ocr_info=ocr_info,
             # 找不到时附带区域截图，便于在报告中定位问题
             region_screenshot=_image_to_base64(cropped) if not exists else None,
         )
@@ -780,10 +852,27 @@ class OcrExistAction(BaseActionExecutor):
             # negate=false: 要求所有文字都存在
             exists = len(not_found) == 0
 
+        ocr_info = self._get_last_ocr_info(platform)
+        diagnostic = None
+        if not exists:
+            if action.negate:
+                diagnostic = {
+                    "message": f"发现了预期不存在的文字: {found}",
+                    "error_type": "其他",
+                    "recognized_texts": [item.text for item in ocr_results],
+                }
+            else:
+                target = ", ".join(str(item) for item in (not_found or texts))
+                diagnostic = build_text_not_found_diagnostic(
+                    self._get_last_failure(platform), target, ocr_info or []
+                )
+
         return ActionResult(
             number=0,
             action_type=self.name,
             status=ActionStatus.SUCCESS,
             output=json.dumps({"exists": exists}),
-            ocr_info=self._get_last_ocr_info(platform),
+            error_type=diagnostic.get("error_type") if diagnostic else None,
+            diagnostic=diagnostic,
+            ocr_info=ocr_info,
         )
