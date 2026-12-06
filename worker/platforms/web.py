@@ -54,6 +54,9 @@ logger = logging.getLogger(__name__)
 # 最多重试 2 次，每次间隔 3 秒（第 3 秒、第 6 秒各一次），允许等待。
 CREATE_CONTEXT_MAX_RETRIES = 2
 CREATE_CONTEXT_RETRY_INTERVAL = 3.0
+BROWSER_START_TIMEOUT_MS = 10_000
+BROWSER_START_MAX_ATTEMPTS = 2
+BROWSER_START_CLEANUP_TIMEOUT_SECONDS = 5
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 _event_loop: asyncio.AbstractEventLoop | None = None
 _event_loop_lock = threading.Lock()
@@ -386,19 +389,32 @@ class WebPlatformManager(PlatformManager):
         if self._started:
             return
 
-        try:
-            _run_async(self._async_start())
-            self._started = True
-            logger.info(f"Web platform started (browser={self.browser_type}, headless={self.headless})")
-        except Exception as e:
-            logger.error(f"Failed to start Web platform: {e}")
-            raise
+        for attempt in range(BROWSER_START_MAX_ATTEMPTS):
+            try:
+                _run_async(
+                    self._async_start(cleanup_residual_processes=attempt == 0)
+                )
+                self._started = True
+                logger.info(
+                    f"Web platform started (browser={self.browser_type}, headless={self.headless})"
+                )
+                return
+            except Exception as e:
+                self._cleanup_failed_browser_start()
+                if attempt + 1 >= BROWSER_START_MAX_ATTEMPTS:
+                    logger.error(f"Failed to start Web platform after {attempt + 1} attempts: {e}")
+                    raise
+                logger.warning(
+                    f"Web platform start failed, retrying once "
+                    f"(attempt {attempt + 1}/{BROWSER_START_MAX_ATTEMPTS}): {e}"
+                )
 
-    async def _async_start(self) -> None:
+    async def _async_start(self, *, cleanup_residual_processes: bool = True) -> None:
         """异步启动 Playwright 和浏览器（使用持久化用户数据目录）。"""
         # 首先清理残留的浏览器进程，避免启动冲突导致网络服务崩溃
         # 这是偶现问题的根本原因：之前会话异常结束后进程未完全退出
-        self._cleanup_browser_processes()
+        if cleanup_residual_processes:
+            self._cleanup_browser_processes()
 
         self._playwright = await async_playwright().start()
 
@@ -481,6 +497,7 @@ class WebPlatformManager(PlatformManager):
 
         self._browser_context = await browser_launcher.launch_persistent_context(
             user_data_dir=user_data_dir,
+            timeout=BROWSER_START_TIMEOUT_MS,
             **context_options
         )
 
@@ -504,6 +521,44 @@ class WebPlatformManager(PlatformManager):
                 logger.warning(f"Failed to close existing page: {e}")
 
         logger.info(f"Browser started, user_data_dir={user_data_dir}, clear_profile={self.clear_profile_on_start}")
+
+    def _cleanup_failed_browser_start(self) -> None:
+        """清理启动失败时已创建的 Playwright/context，避免重试遗留进程和状态。"""
+        try:
+            _run_async(self._async_cleanup_failed_browser_start())
+        except Exception as e:
+            logger.warning(f"Failed to clean up partial browser startup: {e}")
+        finally:
+            self._reset_browser_state()
+
+    async def _async_cleanup_failed_browser_start(self) -> None:
+        """有界地关闭启动失败时创建的浏览器上下文和 Playwright。"""
+        browser_context = self._browser_context
+        playwright = self._playwright
+        self._browser_context = None
+        self._playwright = None
+
+        if browser_context:
+            try:
+                await asyncio.wait_for(
+                    browser_context.close(),
+                    timeout=BROWSER_START_CLEANUP_TIMEOUT_SECONDS,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to close partial browser context: {e}")
+
+        if playwright:
+            try:
+                await asyncio.wait_for(
+                    playwright.stop(),
+                    timeout=BROWSER_START_CLEANUP_TIMEOUT_SECONDS,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to stop Playwright after browser startup failure: {e}")
+
+        self._sessions.clear()
+        self._current_page = None
+        self._started = False
 
     def _setup_token_capture(self, headers: list[str] | None = None) -> None:
         """设置请求头 Token 捕获监听。
@@ -1356,12 +1411,11 @@ class WebPlatformManager(PlatformManager):
                     logger.info("Existing page check failed, will restart browser")
 
         # 启动或重试逻辑（最多 2 次）
-        max_retries = 2
-        for retry in range(max_retries):
+        for retry in range(BROWSER_START_MAX_ATTEMPTS):
             # 检查并重置无效的 context
             if not self._browser_context_is_valid():
                 logger.info(f"Browser context is invalid, resetting... (retry {retry + 1})")
-                self._reset_browser_state()
+                self._cleanup_failed_browser_start()
 
             # 启动浏览器
             if not self._browser_context:
@@ -1372,12 +1426,15 @@ class WebPlatformManager(PlatformManager):
                     #           "http://proxy.example.com:8080"（无认证）；None 表示禁用代理
                     self._proxy_config = self._parse_proxy_string(action.proxy)
                     self._apply_window_size(action)
-                    _run_async(self._async_start())
+                    _run_async(
+                        self._async_start(cleanup_residual_processes=retry == 0)
+                    )
                     self._started = True
                     logger.info(f"Browser started: {browser_name}")
                 except Exception as e:
-                    if retry < max_retries - 1:
-                        logger.warning(f"Browser start failed, retrying: {e}")
+                    self._cleanup_failed_browser_start()
+                    if retry + 1 < BROWSER_START_MAX_ATTEMPTS:
+                        logger.warning(f"Browser start failed, retrying once: {e}")
                         continue
                     return ActionResult(
                         number=0,
@@ -1420,9 +1477,9 @@ class WebPlatformManager(PlatformManager):
             except Exception as e:
                 logger.warning(f"Failed to get/create page: {e}")
                 # 创建失败，重置后重试
-                self._reset_browser_state()
-                if retry < max_retries - 1:
-                    logger.info("Retrying...")
+                self._cleanup_failed_browser_start()
+                if retry + 1 < BROWSER_START_MAX_ATTEMPTS:
+                    logger.info("Browser page creation failed, retrying once")
                     continue
                 return ActionResult(
                     number=0,
