@@ -433,10 +433,10 @@ impl H264Encoder {
     unsafe fn configure_low_latency(&self, encoder: &IMFTransform) {
         match encoder.cast::<IMFAttributes>() {
             Ok(attributes) => match attributes.SetUINT32(&MF_LOW_LATENCY, 1) {
-                Ok(()) => eprintln!("[H264Encoder] low-latency IMFAttributes MF_LOW_LATENCY=true"),
-                Err(e) => eprintln!("[H264Encoder] low-latency MF_LOW_LATENCY 设置失败: {}", e),
+                Ok(()) => log_stderr!("[H264Encoder] low-latency IMFAttributes MF_LOW_LATENCY=true"),
+                Err(e) => log_stderr!("[H264Encoder] low-latency MF_LOW_LATENCY 设置失败: {}", e),
             },
-            Err(e) => eprintln!("[H264Encoder] low-latency IMFAttributes cast 失败: {}", e),
+            Err(e) => log_stderr!("[H264Encoder] low-latency IMFAttributes cast 失败: {}", e),
         }
 
         match encoder.cast::<ICodecAPI>() {
@@ -460,7 +460,7 @@ impl H264Encoder {
                     "CODECAPI_AVEncMPVDefaultBPictureCount",
                 );
             }
-            Err(e) => eprintln!("[H264Encoder] low-latency ICodecAPI cast 失败: {}", e),
+            Err(e) => log_stderr!("[H264Encoder] low-latency ICodecAPI cast 失败: {}", e),
         }
     }
 
@@ -477,8 +477,8 @@ impl H264Encoder {
             property as *const GUID,
             &variant as *const windows::core::VARIANT,
         ) {
-            Ok(()) => eprintln!("[H264Encoder] low-latency {} 设置成功", name),
-            Err(e) => eprintln!("[H264Encoder] low-latency {} 设置失败: {}", name, e),
+            Ok(()) => log_stderr!("[H264Encoder] low-latency {} 设置成功", name),
+            Err(e) => log_stderr!("[H264Encoder] low-latency {} 设置失败: {}", name, e),
         }
     }
 
@@ -534,7 +534,7 @@ impl H264Encoder {
 
         // 设置 H264 输出类型。
         let level = Self::h264_level_for_width(self.params.width);
-        eprintln!(
+        log_stderr!(
             "[H264Encoder] configure_pipeline: input={}x{}, aligned={}x{}, fps={}, bitrate={}, profile={}, level={}, low_latency={}",
             self.input_width,
             self.input_height,
@@ -548,7 +548,7 @@ impl H264Encoder {
         );
         let h264_type = self.create_h264_media_type(Some(level))?;
         if let Err(e) = h264_encoder.SetOutputType(self.encoder_output_id, &h264_type, 0) {
-            eprintln!(
+            log_stderr!(
                 "[H264Encoder] SetOutputType 失败: hr={:#010X} ({}), 尝试去掉 MF_MT_MPEG2_LEVEL 重试（定位 level 档位与分辨率不匹配问题）",
                 e.code().0 as u32,
                 e
@@ -557,12 +557,12 @@ impl H264Encoder {
             // 若重试成功，基本可实锤是 level 档位（如 720p 配 level 3.0）超出规格导致。
             let retry_type = self.create_h264_media_type(None)?;
             match h264_encoder.SetOutputType(self.encoder_output_id, &retry_type, 0) {
-                Ok(()) => eprintln!(
+                Ok(()) => log_stderr!(
                     "[H264Encoder] 去掉 MF_MT_MPEG2_LEVEL 后 SetOutputType 成功：确认 level={} 与分辨率 {}x{} 不兼容",
                     level, self.params.width, self.params.height
                 ),
                 Err(e2) => {
-                    eprintln!(
+                    log_stderr!(
                         "[H264Encoder] 去掉 MF_MT_MPEG2_LEVEL 后 SetOutputType 仍失败: hr={:#010X} ({})",
                         e2.code().0 as u32,
                         e2
@@ -1130,7 +1130,7 @@ impl H264Encoder {
             offset = end;
         }
         if !self.sps.is_empty() && !self.pps.is_empty() {
-            eprintln!(
+            log_stderr!(
                 "[H264Encoder] SPS/PPS extracted: sps_bytes={} pps_bytes={}",
                 self.sps.len(),
                 self.pps.len()
@@ -1240,7 +1240,7 @@ impl H264Encoder {
         use crate::win_recorder::d3d11::D3D11TextureManager;
 
         let (width, height) = D3D11TextureManager::detect_monitor(monitor)?;
-        eprintln!(
+        log_stderr!(
             "[H264Encoder] Detected monitor {}: {}x{}",
             monitor, width, height
         );

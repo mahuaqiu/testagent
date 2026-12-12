@@ -30,6 +30,21 @@ def test_mobile_platforms_only_add_real_mobile_capabilities() -> None:
         assert not manager.is_action_supported("cmd_exec")
 
 
+def test_paste_support_platform_contract() -> None:
+    """paste 契约：Windows/Web/Android 支持；鸿蒙、iOS、Mac 未声明（请求在校验层拒绝）。"""
+    assert WindowsPlatformManager(PlatformConfig()).is_action_supported("paste")
+    assert WebPlatformManager(PlatformConfig()).is_action_supported("paste")
+    assert AndroidPlatformManager(PlatformConfig()).is_action_supported("paste")
+
+    for manager in (
+        iOSPlatformManager(PlatformConfig()),
+        MacPlatformManager(PlatformConfig()),
+        HarmonyPlatformManager(PlatformConfig(), device_type="harmony_mobile"),
+        HarmonyPlatformManager(PlatformConfig(), device_type="harmony_pc"),
+    ):
+        assert not manager.is_action_supported("paste")
+
+
 def test_harmony_keeps_shape_specific_capabilities() -> None:
     mobile = HarmonyPlatformManager(PlatformConfig(), device_type="harmony_mobile")
     pc = HarmonyPlatformManager(PlatformConfig(), device_type="harmony_pc")

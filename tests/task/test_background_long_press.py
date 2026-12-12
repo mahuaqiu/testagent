@@ -159,11 +159,29 @@ def test_background_on_plain_click_rejected() -> None:
     assert manager.executed == []
 
 
+def test_background_on_single_element_list_long_press_dispatched() -> None:
+    """press 传单元素列表 ["space"] 等同单个按键：click_duration>0 走后台长按。"""
+    manager = _LongPressManager(hold_seconds=0.2)
+
+    started = time.monotonic()
+    result = _run_actions(
+        manager,
+        [{"action_type": "press", "value": ["space"], "click_duration": 2000, "background": True}],
+    )
+
+    assert result.status == TaskStatus.SUCCESS
+    assert result.actions[0].status == ActionStatus.SUCCESS
+    assert "background" in result.actions[0].output
+    # 不被长按时长阻塞
+    assert (time.monotonic() - started) * 1000 < 2000
+    assert manager.started.wait(timeout=3)
+
+
 def test_background_on_press_list_and_combo_rejected() -> None:
-    """press 列表/组合键忽略 click_duration（非长按）→ background 拒绝。"""
+    """press 多键列表/组合键不支持长按 → background 拒绝。"""
     manager = _RecordingManager()
 
-    # 按键列表：非长按，拒绝
+    # 多键列表：不支持长按，拒绝
     result = _run_actions(
         manager,
         [
@@ -179,7 +197,7 @@ def test_background_on_press_list_and_combo_rejected() -> None:
     assert result.actions[0].status == ActionStatus.FAILED
     assert "长按" in result.actions[0].error
 
-    # 组合键：忽略 click_duration，拒绝
+    # 组合键：不支持长按，拒绝
     result = _run_actions(
         manager,
         [{"action_type": "press", "value": "ctrl+v", "click_duration": 2000, "background": True}],

@@ -160,16 +160,16 @@ PlatformManager (抽象基类)
 
 ### paste 动作说明
 
-`paste` 和 `input` 功能相似，都是先点击坐标定位，再输入文本。区别在于输入方式：
+`paste` 向当前聚焦的输入框输入文本，不点击坐标（需先通过点击让输入框获得焦点）。各平台实现方式不同：
 
-- **input**：使用 `platform.input_text()` 直接输入文本
-- **paste**：使用剪贴板粘贴（Ctrl+V），适合需要粘贴大量文本或特殊字符的场景
+- **Windows / Android**：使用 `platform.input_text()` 直接输入文本
+- **Web**：使用剪贴板粘贴（Ctrl+V），适合需要粘贴大量文本或特殊字符的场景
+
+仅 Windows、Web、Android 支持 `paste`，其它平台请求在校验层被拒绝。
 
 ```json
 {
   "action_type": "paste",
-  "x": 100,
-  "y": 200,
   "text": "这是粘贴的内容"
 }
 ```

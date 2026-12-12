@@ -353,6 +353,49 @@ def close_windows_sidecar_manager(session_id: str) -> None:
         manager.stop()
 
 
+def close_all_windows_sidecar_managers(timeout: float = 8.0) -> None:
+    """Worker 停止前关闭全部 Windows sidecar 会话，并让 sidecar 进程自行退出。
+
+    sidecar 由本进程的 stdin/stdout/stderr 管道驱动：Worker 退出时若 sidecar 仍在
+    运行，它会在写入已关闭的管道时 abort（WER 记一条 0xC0000409 崩溃）。必须在
+    管道仍可用时发送 shutdown，等它正常退出。
+
+    关闭流程放在守护线程并限时等待：sidecar 无响应时不阻塞 Worker 退出
+    （此时由 sidecar 自身在 stdin EOF 后退出）。
+    """
+    with _windows_managers_lock:
+        managers = list(_windows_managers.values())
+        _windows_managers.clear()
+
+    client = _shared_client
+    if not managers and client is None:
+        return
+
+    def _close() -> None:
+        for manager in managers:
+            try:
+                manager.stop()
+            except Exception as exc:
+                logger.warning("停止 Worker 时关闭 Windows sidecar 会话失败: %s", exc)
+        if client is not None:
+            try:
+                client.shutdown()
+            except Exception as exc:
+                logger.warning("停止 Worker 时关闭 Windows sidecar 失败: %s", exc)
+
+    done = threading.Event()
+
+    def _run() -> None:
+        try:
+            _close()
+        finally:
+            done.set()
+
+    threading.Thread(target=_run, daemon=True, name="sidecar-shutdown").start()
+    if not done.wait(timeout):
+        logger.warning("Windows sidecar 未在 %.1f 秒内退出，不再等待", timeout)
+
+
 class WindowsSidecarStreamer:
     """Windows 侧车推流适配器。"""
 

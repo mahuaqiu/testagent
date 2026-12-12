@@ -11,6 +11,7 @@ from typing import Any
 
 import uiautomator2 as u2
 
+from common.packaging import install_uiautomator2_resource_shim, is_packaged
 from common.utils import run_cmd
 from worker.actions import ActionRegistry
 from worker.actions.spec import ActionCancelledError, ActionTimedOutError
@@ -24,6 +25,12 @@ from worker.task import Action, ActionResult, ActionStatus
 
 logger = logging.getLogger(__name__)
 
+# Nuitka 打包环境下 uiautomator2 定位 u2.jar 得到的不是 pathlib.Path，首次向设备
+# 上传会失败（adbutils: Invalid src type）。DeviceMonitor 可能在平台 start() 之前
+# 就触发设备连接，所以放在模块导入时安装。
+if is_packaged():
+    install_uiautomator2_resource_shim()
+
 
 class AndroidPlatformManager(PlatformManager):
     """
@@ -32,7 +39,7 @@ class AndroidPlatformManager(PlatformManager):
     使用 uiautomator2 直连控制 Android 设备。
     """
 
-    SUPPORTED_ACTIONS: set[str] = {"start_app", "stop_app", "unlock_screen", "pinch"}
+    SUPPORTED_ACTIONS: set[str] = {"start_app", "stop_app", "unlock_screen", "pinch", "paste"}
 
     # Android 按键映射：标准按键名 → KeyCode
     # 参考：https://developer.android.com/reference/android/view/KeyEvent
@@ -406,14 +413,10 @@ class AndroidPlatformManager(PlatformManager):
         """执行动作。"""
         start_time = time.time()
 
+        # context 可能为 None（如任务只含不需要 context 的动作）。这里不做拦截：
+        # 与鸿蒙一致透传给执行器，平台方法自行回退到 _current_device，确实没有
+        # 设备时由方法抛 "No device context"。
         device = context
-        if not device and action.action_type not in ("start_app", "stop_app"):
-            return ActionResult(
-                number=0,
-                action_type=action.action_type,
-                status=ActionStatus.FAILED,
-                error="Device context is invalid",
-            )
 
         if device:
             for udid, client in self._device_clients.items():

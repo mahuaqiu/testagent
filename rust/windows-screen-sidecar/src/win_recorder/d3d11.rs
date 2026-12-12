@@ -338,7 +338,7 @@ impl D3D11TextureManager {
                     .trim_end_matches('\0')
                     .to_string();
                 let rect = d.DesktopCoordinates;
-                eprintln!(
+                log_stderr!(
                     "[H264Encoder] DXGI output[{}]: name={}, rect=({},{})-({},{}) => {}x{}, attached={}",
                     idx,
                     name,

@@ -1,3 +1,6 @@
+// 宏模块必须声明在其它模块之前：log_stderr! 依靠文本顺序对后续模块可见。
+#[macro_use]
+mod macros;
 mod capture;
 mod capture_dxgi;
 mod protocol;
@@ -184,7 +187,7 @@ fn handle_request(state: &Arc<Mutex<AppState>>, request: Request) -> Response {
             let profile = parse_u32(&params, "profile", 66);
             let binary = parse_bool(&params, "binary", false);
 
-            eprintln!("[windows-sidecar] stream_start: session_id={}, fps={}", session_id, fps);
+            log_stderr!("[windows-sidecar] stream_start: session_id={}, fps={}", session_id, fps);
 
             let guard = match state.lock() {
                 Ok(guard) => guard,
@@ -195,17 +198,17 @@ fn handle_request(state: &Arc<Mutex<AppState>>, request: Request) -> Response {
                 None => return Response::err(request.id, format!("session not found: {session_id}")),
             };
             let result = session.start_streaming(fps, bitrate, profile, binary);
-            eprintln!("[windows-sidecar] stream_start: result ready, generating response");
+            log_stderr!("[windows-sidecar] stream_start: result ready, generating response");
             // 强制刷新 stderr
             use std::io::Write;
             std::io::stderr().flush().ok();
             match result {
                 Ok(data) => {
-                    eprintln!("[windows-sidecar] stream_start: sending ok response");
+                    log_stderr!("[windows-sidecar] stream_start: sending ok response");
                     Response::ok(request.id, data)
                 }
                 Err(err) => {
-                    eprintln!("[windows-sidecar] stream_start: sending error response: {}", err);
+                    log_stderr!("[windows-sidecar] stream_start: sending error response: {}", err);
                     Response::err(request.id, err)
                 }
             }
@@ -244,7 +247,7 @@ fn handle_request(state: &Arc<Mutex<AppState>>, request: Request) -> Response {
             let session_id = parse_string(&params, "session_id", "windows/1");
             let fps = parse_u32(&params, "fps", 20);
 
-            eprintln!("[windows-sidecar] stream_push_start: session_id={}, fps={}", session_id, fps);
+            log_stderr!("[windows-sidecar] stream_push_start: session_id={}, fps={}", session_id, fps);
 
             // 强制重启 capture_loop（因为即使线程还在，也可能很快退出）
             let session_id_clone = session_id.clone();
@@ -256,9 +259,9 @@ fn handle_request(state: &Arc<Mutex<AppState>>, request: Request) -> Response {
                 if let Some(session_handle) = guard.sessions.get_mut(&session_id) {
                     let _ = session_handle.set_push_enabled(true);
                     let _ = session_handle.set_push_fps(fps);
-                    eprintln!("[windows-sidecar] push_enabled set to true");
+                    log_stderr!("[windows-sidecar] push_enabled set to true");
                 } else {
-                    eprintln!("[windows-sidecar] session not found: {}", session_id);
+                    log_stderr!("[windows-sidecar] session not found: {}", session_id);
                 }
             }
 
@@ -266,14 +269,14 @@ fn handle_request(state: &Arc<Mutex<AppState>>, request: Request) -> Response {
             if let Ok(mut guard) = state.lock() {
                 if let Some(session_handle) = guard.sessions.get_mut(&session_id_clone) {
                     match session_handle.ensure_capture_thread_running() {
-                        Ok(()) => eprintln!("[windows-sidecar] stream_push_start: capture_loop restarted"),
-                        Err(e) => eprintln!("[windows-sidecar] stream_push_start: restart failed: {}", e),
+                        Ok(()) => log_stderr!("[windows-sidecar] stream_push_start: capture_loop restarted"),
+                        Err(e) => log_stderr!("[windows-sidecar] stream_push_start: restart failed: {}", e),
                     }
                     // 主动推送一次 SPS/PPS，确保 Python 等待 SPS+PPS 能可靠拿到
                     if let Err(e) = session_handle.push_sps_pps_once() {
-                        eprintln!("[windows-sidecar] stream_push_start: push_sps_pps_once failed: {}", e);
+                        log_stderr!("[windows-sidecar] stream_push_start: push_sps_pps_once failed: {}", e);
                     } else {
-                        eprintln!("[windows-sidecar] stream_push_start: SPS/PPS pushed");
+                        log_stderr!("[windows-sidecar] stream_push_start: SPS/PPS pushed");
                     }
                 }
             }
@@ -359,7 +362,8 @@ fn main() {
         let _ = windows::Win32::Media::timeBeginPeriod(1);
     }
 
-    // 设置 panic 处理器，将 panic 信息输出到 stderr
+    // 设置 panic 处理器，将 panic 信息输出到 stderr。
+    // 必须用不 panic 的 log_stderr!：钩子内再 panic 会直接 abort 进程。
     std::panic::set_hook(Box::new(|panic_info| {
         let msg = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
             s.to_string()
@@ -373,11 +377,11 @@ fn main() {
         } else {
             "unknown location".to_string()
         };
-        eprintln!("[windows-sidecar] PANIC: {} at {}", msg, location);
+        log_stderr!("[windows-sidecar] PANIC: {} at {}", msg, location);
     }));
 
     let state = Arc::new(Mutex::new(AppState::new()));
-    eprintln!("[windows-screen-sidecar] started");
+    log_stderr!("[windows-screen-sidecar] started");
 
     let stdin = io::stdin();
     let mut stdout = io::stdout();
@@ -386,7 +390,7 @@ fn main() {
         let line = match line {
             Ok(line) => line,
             Err(err) => {
-                eprintln!("[windows-screen-sidecar] stdin error: {err}");
+                log_stderr!("[windows-screen-sidecar] stdin error: {err}");
                 break;
             }
         };
@@ -407,7 +411,7 @@ fn main() {
                 for (_, session_handle) in guard.sessions.iter_mut() {
                     let _ = session_handle.set_push_enabled(false);
                 }
-                eprintln!("[windows-screen-sidecar] push mode stopped");
+                log_stderr!("[windows-screen-sidecar] push mode stopped");
             } else if cmd.starts_with("@FPS=") {
                 // 设置帧率
                 if let Some(fps_str) = cmd.strip_prefix("@FPS=") {
@@ -415,7 +419,7 @@ fn main() {
                         for (_, session_handle) in guard.sessions.iter_mut() {
                             let _ = session_handle.set_push_fps(fps);
                         }
-                        eprintln!("[windows-screen-sidecar] push fps set to {}", fps);
+                        log_stderr!("[windows-screen-sidecar] push fps set to {}", fps);
                     }
                 }
             }
@@ -439,11 +443,11 @@ fn main() {
                 .unwrap()
         });
         if writeln!(stdout, "{payload}").is_err() {
-            eprintln!("[windows-screen-sidecar] stdout write failed");
+            log_stderr!("[windows-screen-sidecar] stdout write failed");
             break;
         }
         if stdout.flush().is_err() {
-            eprintln!("[windows-screen-sidecar] stdout flush failed");
+            log_stderr!("[windows-screen-sidecar] stdout flush failed");
             break;
         }
 
@@ -452,5 +456,14 @@ fn main() {
         }
     }
 
-    eprintln!("[windows-screen-sidecar] stopped");
+    // 走到这里有两种情况：收到 shutdown 命令，或 stdin EOF（Worker 进程退出）。
+    // 显式关闭会话，释放捕获/编码资源并完成录制文件收尾；录制中的 Worker 被
+    // 外部结束时，不会留下未收尾的文件。
+    if let Ok(mut guard) = state.lock() {
+        for (_, session) in guard.sessions.drain() {
+            let _ = session.close();
+        }
+    }
+
+    log_stderr!("[windows-screen-sidecar] stopped");
 }

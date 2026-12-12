@@ -22,7 +22,7 @@ static PUSH_MODE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 macro_rules! debug_eprintln {
     ($($arg:tt)*) => {{
         if !PUSH_MODE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
-            eprintln!($($arg)*);
+            log_stderr!($($arg)*);
             let _ = stderr().flush();
         }
     };

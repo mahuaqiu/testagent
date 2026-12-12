@@ -166,7 +166,7 @@ impl StreamWorkerHandle {
                     diagnostic_packets = diagnostic_packets.saturating_add(1);
                     diagnostic_bytes = diagnostic_bytes.saturating_add(encoded_bytes);
                     if diagnostic_started.elapsed() >= Duration::from_secs(5) {
-                        eprintln!("[stream-diag] encoder summary elapsed_ms={} packets={} bytes={} last_frame_seq={} next_packet_seq={} encode_ms={} duplicated_ticks={} dropped_late_ticks={}", stream_started.elapsed().as_millis(), diagnostic_packets, diagnostic_bytes, frame.seq, packet_sequence, stats.last_encode_ms, stats.duplicated_ticks, stats.dropped_late_ticks);
+                        log_stderr!("[stream-diag] encoder summary elapsed_ms={} packets={} bytes={} last_frame_seq={} next_packet_seq={} encode_ms={} duplicated_ticks={} dropped_late_ticks={}", stream_started.elapsed().as_millis(), diagnostic_packets, diagnostic_bytes, frame.seq, packet_sequence, stats.last_encode_ms, stats.duplicated_ticks, stats.dropped_late_ticks);
                         diagnostic_started = Instant::now();
                         diagnostic_packets = 0;
                         diagnostic_bytes = 0;

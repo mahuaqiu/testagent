@@ -39,6 +39,7 @@ from worker.platforms.android import AndroidPlatformManager
 from worker.platforms.base import PlatformManager
 from worker.platforms.harmony import HarmonyPlatformManager
 from worker.platforms.ios import iOSPlatformManager
+from worker.platforms.keymap import parse_press_value
 from worker.platforms.mac import MacPlatformManager
 from worker.platforms.web import WebPlatformManager
 from worker.platforms.windows import WindowsPlatformManager
@@ -54,15 +55,17 @@ logger = logging.getLogger(__name__)
 def _is_long_press_action(action: Any) -> bool:
     """判断 background 异步是否有意义：仅长按类动作（click_duration>0）。
 
-    press 的长按语义与 PressAction 保持一致：仅"单个非组合键 + click_duration"
-    生效；按键列表与组合键忽略 click_duration，视为非长按。
+    press 的长按语义与 PressAction 共用 parse_press_value：单个按键（字符串或
+    单元素列表）且非组合键才算长按；组合键与多键列表不支持长按。
     """
     duration = getattr(action, "click_duration", None) or 0
     if duration <= 0:
         return False
     if action.action_type == "press":
-        value = action.value
-        return isinstance(value, str) and "+" not in value.strip()
+        keys = parse_press_value(getattr(action, "value", None))
+        if keys is None or len(keys) > 1:
+            return False
+        return "+" not in keys[0]
     return True
 
 
@@ -255,6 +258,15 @@ class Worker:
         # 关闭所有 ScreenManager
         from worker.screen.manager import close_all_screen_managers
         close_all_screen_managers()
+
+        # 优雅关闭 Windows sidecar：必须在进程退出前完成，否则 sidecar 会在写入
+        # 已关闭的管道时 abort（每次 Worker 重启产生一条 WER 崩溃记录）
+        try:
+            from worker.screen.windows_sidecar import close_all_windows_sidecar_managers
+
+            close_all_windows_sidecar_managers()
+        except Exception as e:
+            logger.warning(f"停止 Worker 时关闭 Windows sidecar 失败: {e}")
 
         # 停止设备监控
         if self.device_monitor:

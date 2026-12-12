@@ -17,12 +17,12 @@ pub fn log_process_memory(stage: &str) {
         {
             let working_set_mb = counters.WorkingSetSize as f64 / 1024.0 / 1024.0;
             let private_mb = counters.PagefileUsage as f64 / 1024.0 / 1024.0;
-            eprintln!(
+            log_stderr!(
                 "[recording-diag] memory stage={} working_set_mb={:.1} private_mb={:.1}",
                 stage, working_set_mb, private_mb
             );
         } else {
-            eprintln!("[recording-diag] memory stage={} unavailable", stage);
+            log_stderr!("[recording-diag] memory stage={} unavailable", stage);
         }
     }
 }
@@ -94,7 +94,7 @@ impl MFSinkWriter {
             sink_attributes
                 .SetUINT32(&MF_LOW_LATENCY, 1)
                 .map_err(|e| RecorderError::MFError(format!("设置录制低延迟属性失败: {}", e)))?;
-            eprintln!(
+            log_stderr!(
                 "[recording-diag] sink attributes hardware_transforms=true low_latency=true throttling=default"
             );
 
@@ -211,7 +211,7 @@ impl MFSinkWriter {
                 .SetInputMediaType(stream_index, &input_type, None)
                 .map_err(|e| RecorderError::MFError(format!("设置输入类型失败: {}", e)))?;
 
-            eprintln!(
+            log_stderr!(
                 "[recording-diag] writer initialized width={} height={} input=NV12 input_buffer_bytes={}",
                 aligned_width, aligned_height, aligned_width * aligned_height * 3 / 2
             );

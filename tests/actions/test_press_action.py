@@ -87,8 +87,25 @@ def test_press_combo_ignores_click_duration() -> None:
     assert platform.duration_calls == []
 
 
-def test_press_sequence_ignores_click_duration() -> None:
-    """按键列表忽略 click_duration（既有语义），列表整体走序列通道。"""
+def test_press_single_element_list_behaves_like_single_key() -> None:
+    """["space"] 单元素列表与字符串 "space" 等价：click_duration 走长按。"""
+    platform = RecordingPlatform()
+
+    result = _execute(platform, {"action_type": "press", "value": ["space"], "click_duration": 2000})
+
+    assert result.status == ActionStatus.SUCCESS
+    assert platform.duration_calls == [("space", 2000)]
+    assert platform.sequence_calls == []
+    assert "Long pressed: space" in result.output
+
+    result = _execute(platform, {"action_type": "press", "value": ["enter"]})
+
+    assert result.status == ActionStatus.SUCCESS
+    assert platform.press_calls == ["enter"]
+
+
+def test_press_sequence_rejects_click_duration() -> None:
+    """两个及以上按键的列表不支持长按：带 click_duration 显式失败，不静默降级成短按。"""
     platform = RecordingPlatform()
 
     result = _execute(
@@ -96,9 +113,11 @@ def test_press_sequence_ignores_click_duration() -> None:
         {"action_type": "press", "value": ["space", "space"], "click_duration": 2000},
     )
 
-    assert result.status == ActionStatus.SUCCESS
-    assert platform.sequence_calls == [["space", "space"]]
+    assert result.status == ActionStatus.FAILED
+    assert "不支持长按" in result.error
+    assert platform.sequence_calls == []
     assert platform.duration_calls == []
+    assert platform.press_calls == []
 
 
 def test_press_rejects_empty_and_invalid_value() -> None:
@@ -127,17 +146,18 @@ def test_base_press_sequence_defaults_to_per_key_press() -> None:
 
 
 def test_is_long_press_action_matches_press_semantics() -> None:
-    """background 异步仅在长按时有意义；press 组合键/列表不算长按。"""
+    """background 异步仅在长按时有意义；press 组合键/多键列表不算长按。"""
     from worker.worker import _is_long_press_action
 
-    # 长按类：单键 + click_duration
+    # 长按类：单键 + click_duration（字符串与单元素列表等价）
     assert _is_long_press_action(Action.from_dict({"action_type": "press", "value": "space", "click_duration": 2000}))
+    assert _is_long_press_action(Action.from_dict({"action_type": "press", "value": ["space"], "click_duration": 2000}))
     # 点击类长按：click_duration>0 即视为长按
     assert _is_long_press_action(Action.from_dict({"action_type": "click", "x": 1, "y": 2, "click_duration": 2000}))
     # 普通点击/按键：无 click_duration，异步无意义
     assert not _is_long_press_action(Action.from_dict({"action_type": "click", "x": 1, "y": 2}))
     assert not _is_long_press_action(Action.from_dict({"action_type": "press", "value": "enter"}))
-    # press 组合键与按键列表：忽略 click_duration，视为非长按
+    # press 组合键与多键列表：不支持长按，视为非长按
     assert not _is_long_press_action(
         Action.from_dict({"action_type": "press", "value": "ctrl+v", "click_duration": 2000})
     )

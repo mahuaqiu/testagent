@@ -101,6 +101,23 @@ def parse_key_combo(key: str) -> list[str]:
     return [part if len(part) == 1 else part.lower() for part in parts]
 
 
+def parse_press_value(value: object) -> list[str] | None:
+    """解析 press 的 value 为按键列表（去掉首尾空白），非法返回 None。
+
+    单元素列表与单个按键名等价（都表示一个按键）；两个及以上元素的列表
+    才是按键序列。PressAction 与任务层的长按判定共用本函数，避免两处语义漂移。
+    """
+    if isinstance(value, str):
+        keys = [value.strip()]
+    elif isinstance(value, list) and all(isinstance(key, str) for key in value):
+        keys = [key.strip() for key in value]
+    else:
+        return None
+    if not keys or any(not key for key in keys):
+        return None
+    return keys
+
+
 def _resolve_modifier(part: str) -> str | None:
     """返回统一修饰键语义名（ctrl/alt/shift/win/command），非修饰键返回 None。"""
     return _MODIFIER_ALIASES.get(part.lower())

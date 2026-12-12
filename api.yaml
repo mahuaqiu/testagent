@@ -1183,7 +1183,7 @@ components:
             - drag: 拖拽手势（与 swipe 参数相同）
             - scroll: 在指定坐标滚动滚轮（Windows/Web/鸿蒙 PC；value 为齿格数，正数向下滚、负数向上滚，默认 3；鸿蒙 PC 走 HDC uinput，Web 的 browser 层每齿约 120px）
             - input: 在指定坐标输入文本
-            - paste: 直接粘贴文本（使用剪贴板 Ctrl+V，不点击坐标）
+            - paste: 向当前聚焦的输入框输入文本，不点击坐标（Windows/Android 走平台文本输入；Web 使用剪贴板 Ctrl+V）
 
             【其他动作】
             - press: 按键操作
@@ -1265,7 +1265,7 @@ components:
             - screenshot: 截图名称/标识
             - wait: 等待的毫秒数，如 "1000"
             - ocr_assert/ocr_exist: 单个文字或文字列表
-            - press: 单个按键名，或按顺序执行的按键名列表；列表按顺序逐项执行，click_duration 对列表不生效
+            - press: 单个按键名，或按顺序执行的按键名列表；单元素列表等同于单个按键名。两个及以上按键的列表按顺序逐项执行，不支持长按（带 click_duration 时报错）
               示例：连续按两次空格键 {"action_type": "press", "value": ["space", "space"]}
             - pinch: 缩放方向，"in" 表示缩小，"out" 表示放大
             - set_volume: 音量百分比（0-100）
@@ -1609,7 +1609,7 @@ components:
             适用动作：press、ocr_click、image_click、click、ocr_input、ocr_click_same_row_text、ocr_click_same_row_image、image_click_near_text
             示例：长按 2 秒 {"action_type": "ocr_click", "value": "确认", "click_duration": 2000}
             press 示例：长按 Home 键 1 秒 {"action_type": "press", "value": "home", "click_duration": 1000}
-            press 仅对单个按键名长按；`ctrl+v` 等组合键仍执行普通组合键操作。按键列表按顺序执行，并忽略 click_duration。
+            press 仅对单个按键名长按（单元素列表等同单个按键名）；`ctrl+v` 等组合键仍执行普通组合键操作。两个及以上按键的列表按顺序执行，不支持长按（带 click_duration 报错）。
             配合 background: true 可后台异步长按（立即返回，不阻塞后续动作）；background 对非长按动作无效并校验失败。
         steps:
           type: integer
@@ -1984,8 +1984,8 @@ components:
   # 示例: 在 (300, 400) 位置输入 "hello world"
   # {"action_type": "input", "x": 300, "y": 400, "text": "hello world"}
 
-  # paste - 直接粘贴文本（使用剪贴板 Ctrl+V，不点击坐标）
-  # 示例: 直接粘贴 "hello world"
+  # paste - 向当前聚焦的输入框输入文本，不点击坐标
+  # 示例: 输入 "hello world"
   # {"action_type": "paste", "text": "hello world"}
 
   # ---------- 其他动作 ----------

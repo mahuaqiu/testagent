@@ -206,8 +206,9 @@ class PasteAction(BaseActionExecutor):
                 error="text is required for paste",
             )
 
-        # Windows 字母和数字直接注入，避免 Ctrl+V 被误识别为普通 V。
-        if getattr(platform, "platform", "") == "windows":
+        # Windows/Android 走平台 input_text：Windows 字母和数字直接注入，避免 Ctrl+V
+        # 被误识别为普通 V；Android 没有系统级 Ctrl+V，文本经 uiautomator2 注入当前聚焦输入框。
+        if getattr(platform, "platform", "") in ("windows", "android"):
             try:
                 platform.input_text(action.text, context)
             except Exception as e:
@@ -386,18 +387,11 @@ class PressAction(BaseActionExecutor):
         # 设置执行层级（Web 平台专用）
         self._set_level(platform, action)
 
-        value = action.value
-        if isinstance(value, str):
-            keys = [value.strip()]
-            is_sequence = False
-        elif isinstance(value, list) and all(isinstance(key, str) for key in value):
-            keys = [key.strip() for key in value]
-            is_sequence = True
-        else:
-            keys = []
-            is_sequence = False
+        # 延迟导入避免模块循环：worker.platforms 包初始化会导入依赖 worker.actions 的平台模块
+        from worker.platforms.keymap import parse_press_value
 
-        if not keys or any(not key.strip() for key in keys):
+        keys = parse_press_value(action.value)
+        if keys is None:
             return ActionResult(
                 number=0,
                 action_type=self.name,
@@ -406,12 +400,24 @@ class PressAction(BaseActionExecutor):
             )
 
         click_duration = max(0, action.click_duration or 0)
+        is_sequence = len(keys) > 1
         long_press = not is_sequence and click_duration > 0 and "+" not in keys[0]
+        if is_sequence and click_duration > 0:
+            return ActionResult(
+                number=0,
+                action_type=self.name,
+                status=ActionStatus.FAILED,
+                error=(
+                    "press 按键列表不支持长按：click_duration 仅对单个按键生效"
+                    "（单个按键可写成字符串或单元素列表）"
+                ),
+            )
         if is_sequence:
             # 列表按键由平台决定注入方式：鸿蒙合并为一条 uinput 批量命令，
             # 其余平台默认逐键执行（行为不变）
             platform.press_sequence(keys, context=context)
         elif long_press:
+            # 单元素列表与字符串等价，都按单个按键长按
             platform.press_for_duration(keys[0], click_duration, context)
         else:
             platform.press(keys[0], context)

@@ -1478,15 +1478,10 @@ class iOSPlatformManager(PlatformManager):  # noqa: N801 -- iOS 为 Apple 品牌
         """执行动作。"""
         start_time = time.time()
 
+        # context 可能为 None（如任务只含不需要 context 的动作）。这里不做拦截：
+        # 与鸿蒙一致透传给执行器，平台方法自行回退到 _current_device，确实没有
+        # 设备时由方法抛 "No device context"。
         client = context
-        # start_app/stop_app 不需要预先检查 context（会在内部处理）
-        if not client and action.action_type not in ("start_app", "stop_app"):
-            return ActionResult(
-                number=0,
-                action_type=action.action_type,
-                status=ActionStatus.FAILED,
-                error="WDA context is invalid",
-            )
 
         try:
             if action.action_type == "start_app":

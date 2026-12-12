@@ -140,7 +140,7 @@ impl WinRecorder {
                     self.height,
                     &time_str,
                 ) {
-                    eprintln!("Warning: watermark render failed: {}", e);
+                    log_stderr!("Warning: watermark render failed: {}", e);
                 }
             }
         }
