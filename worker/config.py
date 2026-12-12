@@ -73,6 +73,20 @@ def _generate_worker_id() -> str:
         return hostname[:8].lower()
 
 
+def normalize_namespace_overrides(raw: Any) -> dict[str, str]:
+    """规范化 namespace_overrides：去掉键值两端的空白，丢弃空键或空值。"""
+    return {
+        str(key).strip(): str(value).strip()
+        for key, value in (raw or {}).items()
+        if str(key).strip() and str(value).strip()
+    }
+
+
+def namespace_device_key(platform: str, device_id: str) -> str:
+    """设备级 namespace_overrides 的键：`平台/设备ID`。"""
+    return f"{platform}/{device_id}"
+
+
 @dataclass
 class WorkerConfig:
     """Worker 配置。"""
@@ -175,17 +189,12 @@ class WorkerConfig:
         return ""
 
     def __post_init__(self) -> None:
-        self.namespace_overrides = {
-            str(key).strip(): str(value).strip()
-            for key, value in (self.namespace_overrides or {}).items()
-            if str(key).strip() and str(value).strip()
-        }
+        self.namespace_overrides = normalize_namespace_overrides(self.namespace_overrides)
 
     def get_namespace(self, platform: str, device_id: str | None = None) -> str:
         """获取平台或设备实际注册的命名空间。"""
         if device_id:
-            device_key = f"{platform}/{device_id}"
-            namespace = self.namespace_overrides.get(device_key)
+            namespace = self.namespace_overrides.get(namespace_device_key(platform, device_id))
             if namespace:
                 return namespace
 
@@ -247,6 +256,106 @@ class WorkerConfig:
     def get_platform_config(self, platform: str) -> dict[str, Any]:
         """获取指定平台的配置。"""
         return self.platforms.get(platform, {})
+
+
+def merge_namespace_overrides(
+    existing: dict[str, str],
+    platform_namespaces: dict[str, str],
+    device_namespaces: dict[tuple[str, str], str],
+) -> dict[str, str]:
+    """把设置界面展示的平台行、设备行合并回 namespace_overrides。
+
+    只改动界面展示的平台：该平台的旧规则整体作废，以界面上的值为准（留空即沿用上一级）；
+    未展示的平台和无法识别的键原样保留。
+    """
+    merged = dict(existing)
+    for platform, platform_namespace in platform_namespaces.items():
+        prefix = f"{platform}/"
+        merged = {
+            key: value
+            for key, value in merged.items()
+            if key != platform and not key.startswith(prefix)
+        }
+        if platform_namespace:
+            merged[platform] = platform_namespace
+
+    for (platform, device_id), device_namespace in device_namespaces.items():
+        if platform in platform_namespaces and device_namespace:
+            merged[namespace_device_key(platform, device_id)] = device_namespace
+
+    return merged
+
+
+def update_namespace_overrides_block(content: str, overrides: dict[str, str]) -> str:
+    """在 worker.yaml 文本中整体替换 worker.namespace_overrides 块，其余内容和注释保持不变。
+
+    规则为空时移除该块；文件里没有该块且规则非空时，插到 worker 段的 namespace 行之后。
+    """
+    lines = content.split("\n")
+
+    worker_start = next(
+        (index for index, line in enumerate(lines) if re.match(r"^worker:\s*(#.*)?$", line)),
+        None,
+    )
+    if worker_start is None:
+        logger.warning("worker section not found, namespace_overrides left unchanged")
+        return content
+
+    worker_end = len(lines)
+    for index in range(worker_start + 1, len(lines)):
+        line = lines[index]
+        if line.strip() and not line.startswith((" ", "#")):
+            worker_end = index
+            break
+
+    key_line = None
+    key_indent = 0
+    namespace_line = None
+    for index in range(worker_start + 1, worker_end):
+        match = re.match(r"^( +)namespace_overrides:", lines[index])
+        if match:
+            key_line = index
+            key_indent = len(match.group(1))
+            break
+        if namespace_line is None and re.match(r"^ +namespace:", lines[index]):
+            namespace_line = index
+
+    if key_line is not None:
+        # 块内 = 键之后缩进更深的非注释行；空行和缩进不深于键的注释不算，留给下一个键。
+        end = key_line
+        for index in range(key_line + 1, worker_end):
+            line = lines[index]
+            stripped = line.strip()
+            indent = len(line) - len(line.lstrip(" "))
+            if stripped and indent > key_indent and not stripped.startswith("#"):
+                end = index
+            elif stripped and indent <= key_indent:
+                break
+        block = _render_namespace_overrides(overrides, " " * key_indent) if overrides else []
+        lines[key_line:end + 1] = block
+        return "\n".join(lines)
+
+    if not overrides:
+        return content
+
+    insert_at = worker_start + 1
+    indent = "  "
+    if namespace_line is not None:
+        namespace_source = lines[namespace_line]
+        insert_at = namespace_line + 1
+        indent = namespace_source[: len(namespace_source) - len(namespace_source.lstrip(" "))]
+    lines[insert_at:insert_at] = _render_namespace_overrides(overrides, indent)
+    return "\n".join(lines)
+
+
+def _render_namespace_overrides(overrides: dict[str, str], indent: str) -> list[str]:
+    rendered = yaml.safe_dump(
+        {"namespace_overrides": dict(overrides)},
+        default_flow_style=False,
+        allow_unicode=True,
+        sort_keys=True,
+    ).rstrip("\n")
+    return [indent + line for line in rendered.split("\n")]
 
 
 @dataclass
@@ -775,6 +884,9 @@ def merge_config_with_local_protection(
     - worker.discover_harmony_mobile_devices: 鸿蒙移动设备发现开关
     - worker.discover_harmony_pc_devices: 鸿蒙 PC 设备发现开关
 
+    按字段合并（平台下发了才替换）：
+    - worker.namespace_overrides: 平台下发了则整体替换，没下发则保留本机配置
+
     Why: 移动设备连接的机器是固定的，这些配置需要用户手动在机器上设置，
          共用一套模板时不应覆盖这些本地配置。
 
@@ -812,6 +924,12 @@ def merge_config_with_local_protection(
         for field in preserved_fields:
             if field in existing_worker and existing_worker[field] is not None:
                 new_data["worker"][field] = existing_worker[field]
+
+        # namespace_overrides 以平台下发为准：平台下发了就整体替换，没下发则保留本机配置。
+        new_worker = new_data["worker"]
+        local_overrides = existing_worker.get("namespace_overrides")
+        if isinstance(new_worker, dict) and "namespace_overrides" not in new_worker and local_overrides:
+            new_worker["namespace_overrides"] = local_overrides
 
     return new_data
 

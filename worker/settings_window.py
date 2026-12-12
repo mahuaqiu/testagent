@@ -9,9 +9,10 @@ import os
 import re
 
 import yaml
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QEvent, QSize, Qt
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -22,31 +23,102 @@ from PyQt5.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
+from worker.config import (
+    merge_namespace_overrides,
+    normalize_namespace_overrides,
+    update_namespace_overrides_block,
+)
 from worker.constants import LOG_LEVEL_OPTIONS
 
 logger = logging.getLogger(__name__)
+
+# 可单独指定命名空间的平台，顺序与"设备发现"一行的勾选框一致。
+NAMESPACE_PLATFORMS = {
+    "android": "Android",
+    "ios": "iOS",
+    "harmony_mobile": "鸿蒙移动",
+    "harmony_pc": "鸿蒙 PC",
+}
+# 归属区的最大高度，设备多时在区内滚动，窗口不会被越撑越高。
+NAMESPACE_SECTION_MAX_HEIGHT = 220
+# 归属行的命名空间输入框宽度；标签（平台、设备）的宽度上限，要给纵向滚动条留出位置，超出部分中间省略。
+NAMESPACE_FIELD_WIDTH = 200
+NAMESPACE_LABEL_MAX_WIDTH = 210
+# 窗口高度不超过屏幕时预留的余量（任务栏、窗口边框）。
+NAMESPACE_SCREEN_MARGIN = 40
+
+
+def _available_screen_height() -> int | None:
+    """主屏的可用高度；取不到屏幕时返回 None。"""
+    screen = QApplication.primaryScreen()
+    return screen.availableGeometry().height() if screen else None
+
+
+class _FixedHeightScrollArea(QScrollArea):
+    """定高的滚动区：sizeHint 只报设定的高度。
+
+    QScrollArea 默认把 sizeHint 报成内容高度，窗口会跟着内容被撑高。
+    """
+
+    def sizeHint(self) -> QSize:  # noqa: N802 -- Qt 框架回调固定命名
+        return QSize(super().sizeHint().width(), self.minimumHeight())
 
 
 class SettingsWindow(QDialog):
     """设置窗口。"""
 
-    def __init__(self, icon_path: str = None, parent=None):
+    def __init__(self, icon_path: str = None, parent=None, device_provider=None):
         super().__init__(parent)
         # 内部自动获取用户配置路径
         from worker.config import get_user_config_path
         self.config_path = get_user_config_path()
         self._config = self._load_config()
 
+        # 返回 {平台: [设备字典]} 的回调，用于列出可单独指定命名空间的设备。
+        self._device_provider = device_provider
+
         # 设置窗口图标
         if icon_path:
             self.setWindowIcon(QIcon(icon_path))
 
+        self._init_namespace_state()
         self._setup_ui()
         self._apply_styles()
         self._load_values()
+
+    def _init_namespace_state(self) -> None:
+        """读取已配置的命名空间归属和当前设备，作为归属区的初始状态。"""
+        worker = self._config.get("worker") or {}
+        self._existing_overrides = normalize_namespace_overrides(worker.get("namespace_overrides"))
+
+        # 归属区所有输入框的值：平台 → 命名空间，(平台, 设备ID) → 命名空间，空串表示沿用上一级。
+        self._ns_values = {"platforms": {}, "devices": {}}
+        for key, value in self._existing_overrides.items():
+            if "/" in key:
+                platform, device_id = key.split("/", 1)
+                self._ns_values["devices"][(platform, device_id)] = value
+            else:
+                self._ns_values["platforms"][key] = value
+
+        self._devices = self._load_devices()
+        self._namespace_groups = {}
+        self._platform_ns_inputs = {}
+        self._device_ns_inputs = {}
+
+    def _load_devices(self) -> dict[str, list[dict]]:
+        """获取当前已连接的设备快照；Worker 未运行或读取失败时返回空。"""
+        if not self._device_provider:
+            return {}
+        try:
+            return self._device_provider() or {}
+        except Exception as e:
+            logger.warning(f"Failed to load devices for namespace settings: {e}")
+            return {}
 
     def _load_config(self) -> dict:
         """加载配置文件。
@@ -162,10 +234,12 @@ class SettingsWindow(QDialog):
         grid.addWidget(self.port_input, row, 1)
         row += 1
 
-        # 命名空间
-        grid.addWidget(self._create_label("命名空间"), row, 0)
+        # 默认命名空间
+        grid.addWidget(self._create_label("默认命名空间"), row, 0)
         self.namespace_input = QLineEdit()
         self.namespace_input.setPlaceholderText("meeting_public")
+        # 归属区的占位文字要显示沿用的是哪个默认命名空间。
+        self.namespace_input.textChanged.connect(self._refresh_placeholders)
         grid.addWidget(self.namespace_input, row, 1)
         row += 1
 
@@ -231,6 +305,45 @@ class SettingsWindow(QDialog):
         discover_row.addStretch()
         grid.addLayout(discover_row, row, 0, 1, 3)
 
+        row += 1
+
+        # 命名空间归属：勾选设备发现后，可把该平台或单台设备注册到其它命名空间。
+        # 设备多时在区内滚动，窗口高度有上限。
+        self._discover_checkboxes = {
+            "android": self.discover_android_checkbox,
+            "ios": self.discover_ios_checkbox,
+            "harmony_mobile": self.discover_harmony_mobile_checkbox,
+            "harmony_pc": self.discover_harmony_pc_checkbox,
+        }
+        for checkbox in self._discover_checkboxes.values():
+            checkbox.stateChanged.connect(self._refresh_namespace_section)
+
+        grid.addWidget(self._create_label("命名空间归属"), row, 0)
+        self.namespace_hint = self._create_hint_label("")
+        grid.addWidget(self.namespace_hint, row, 1)
+        row += 1
+
+        # 归属行整行铺满，设备名和命名空间输入框都有足够宽度。
+        # 各平台的行在打开窗口时一次建好，勾选只切换显示：窗口可见时新加入布局的控件要等事件循环
+        # 跑过一轮才计入尺寸，销毁重建会让归属区的高度瞬间算成 0。
+        # 平台分组之间的间距比行间距大，便于看出哪几行属于同一个平台。
+        self.namespace_layout = QVBoxLayout()
+        self.namespace_layout.setContentsMargins(0, 0, 0, 0)
+        self.namespace_layout.setSpacing(14)
+        self.namespace_body = QWidget()
+        self.namespace_body.setLayout(self.namespace_layout)
+        for platform in NAMESPACE_PLATFORMS:
+            group = self._build_namespace_group(platform)
+            self._namespace_groups[platform] = group
+            self.namespace_layout.addWidget(group)
+        # 归属区以外的窗口高度，显示时才能量准（见 showEvent）。
+        self._namespace_rest_height = 0
+        self.namespace_scroll = _FixedHeightScrollArea()
+        self.namespace_scroll.setWidgetResizable(True)
+        self.namespace_scroll.setFrameShape(QFrame.NoFrame)
+        self.namespace_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.namespace_scroll.setWidget(self.namespace_body)
+        grid.addWidget(self.namespace_scroll, row, 0, 1, 3)
         row += 1
 
         # 分隔线
@@ -317,6 +430,12 @@ class SettingsWindow(QDialog):
                 width: 14px;
                 height: 14px;
             }
+            QScrollArea {
+                background-color: transparent;
+            }
+            QScrollArea > QWidget > QWidget {
+                background-color: transparent;
+            }
             QPushButton {
                 border: 1px solid #d0d0d0;
                 border-radius: 6px;
@@ -399,6 +518,168 @@ class SettingsWindow(QDialog):
         from common.autostart import is_enabled
         self.autostart_checkbox.setChecked(is_enabled())
 
+        self._refresh_namespace_section()
+
+    # ========== 命名空间归属 ==========
+
+    def _namespace_devices(self, platform: str) -> list[tuple[str, str]]:
+        """返回归属区要显示的设备：(设备ID, 展示名)。
+
+        当前已连接的设备，加上已有设备级规则但此刻未连接的设备（否则无法查看或清除）。
+        """
+        devices: dict[str, str] = {}
+        items = self._devices.get(platform)
+        for item in items if isinstance(items, list) else []:
+            device_id = item.get("udid") or item.get("device_id")
+            status = str(item.get("connection_status", "")).lower()
+            if not device_id or status in ("disconnected", "offline"):
+                continue
+            devices[device_id] = "  ".join(str(part) for part in (item.get("name"), item.get("model")) if part)
+
+        prefix = f"{platform}/"
+        for key in self._existing_overrides:
+            if key.startswith(prefix):
+                devices.setdefault(key[len(prefix):], "")
+        return list(devices.items())
+
+    def _build_namespace_group(self, platform: str) -> QWidget:
+        """建好一个平台的归属行：平台行 + 每台设备一行。打开窗口时调用一次，之后只切换显示。"""
+        group = QWidget()
+        rows = QGridLayout(group)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(8)
+        rows.setColumnStretch(0, 1)
+
+        field = self._new_namespace_field(self._ns_values["platforms"].get(platform, ""))
+        field.textChanged.connect(self._sync_namespace_values)
+        self._platform_ns_inputs[platform] = field
+        # 平台标签和设备标签用同样的宽度上限，各平台的输入框才能对在同一列。
+        platform_label = self._create_label(f"{NAMESPACE_PLATFORMS[platform]} · 全部设备")
+        platform_label.setMaximumWidth(NAMESPACE_LABEL_MAX_WIDTH)
+        rows.addWidget(platform_label, 0, 0)
+        rows.addWidget(field, 0, 1)
+
+        devices = self._namespace_devices(platform)
+        if not devices:
+            # 占满整行，避免长提示把标签列撑宽、挤出输入框。
+            rows.addWidget(self._create_hint_label("暂未发现设备，新勾选的平台需保存重启后才会发现"), 1, 0, 1, 2)
+
+        for row, (device_id, name) in enumerate(devices, start=1):
+            device_field = self._new_namespace_field(self._ns_values["devices"].get((platform, device_id), ""))
+            device_field.textChanged.connect(self._sync_namespace_values)
+            self._device_ns_inputs[(platform, device_id)] = device_field
+            rows.addWidget(self._create_device_label(device_id, name), row, 0)
+            rows.addWidget(device_field, row, 1)
+        return group
+
+    def _shown_platforms(self) -> list[str]:
+        """勾选了设备发现的平台，也就是归属区当前显示的平台。"""
+        return [platform for platform, checkbox in self._discover_checkboxes.items() if checkbox.isChecked()]
+
+    def _refresh_namespace_section(self) -> None:
+        """按勾选状态显示对应平台的归属行，并同步提示文字和归属区高度。"""
+        shown = self._shown_platforms()
+        for platform, group in self._namespace_groups.items():
+            group.setVisible(platform in shown)
+        self.namespace_hint.setText(
+            "留空沿用上一级（平台用默认，设备用所属平台）"
+            if shown
+            else "勾选上方「设备发现」后可为对应平台或设备指定"
+        )
+        self._refresh_placeholders()
+        self._fit_namespace_scroll()
+
+    def _sync_namespace_values(self) -> None:
+        """把归属区输入框的值写回内存，并刷新占位文字。"""
+        for platform, field in self._platform_ns_inputs.items():
+            self._ns_values["platforms"][platform] = field.text().strip()
+        for key, field in self._device_ns_inputs.items():
+            self._ns_values["devices"][key] = field.text().strip()
+        self._refresh_placeholders()
+
+    def _refresh_placeholders(self) -> None:
+        """占位文字显示留空时沿用的是哪个命名空间，随默认值和平台值实时变化。"""
+        default_namespace = self.namespace_input.text().strip()
+        for platform, field in self._platform_ns_inputs.items():
+            platform_namespace = field.text().strip()
+            field.setPlaceholderText(self._inherit_text("默认", default_namespace))
+            for (device_platform, _), device_field in self._device_ns_inputs.items():
+                if device_platform != platform:
+                    continue
+                if platform_namespace:
+                    device_field.setPlaceholderText(self._inherit_text("平台", platform_namespace))
+                else:
+                    device_field.setPlaceholderText(self._inherit_text("默认", default_namespace))
+
+    @staticmethod
+    def _inherit_text(level: str, namespace: str) -> str:
+        return f"同{level}：{namespace}" if namespace else f"同{level}"
+
+    def _fit_namespace_scroll(self) -> None:
+        """归属区高度跟随内容；超过上限、或窗口会高过屏幕时，在区内滚动。"""
+        content_height = self.namespace_body.sizeHint().height()
+        previous_height = self.namespace_scroll.minimumHeight()
+
+        max_height = NAMESPACE_SECTION_MAX_HEIGHT
+        screen_height = _available_screen_height()
+        if self._namespace_rest_height and screen_height:
+            max_height = min(max_height, screen_height - self._namespace_rest_height - NAMESPACE_SCREEN_MARGIN)
+        height = max(0, min(content_height, max_height))
+        self.namespace_scroll.setFixedHeight(height)
+
+        if not self._namespace_rest_height:
+            return
+        # 窗口不会自动跟随归属区：先让布局吃到新的高度，再把窗口调到刚好装下。
+        # 被手动拉高的部分保留；首次显示时窗口也可能比内容矮（Qt 只给到屏幕的 2/3），这里一并撑开。
+        QApplication.sendPostedEvents(self, QEvent.LayoutRequest)
+        extra = max(0, self.height() - self._namespace_rest_height - previous_height)
+        target = self._namespace_rest_height + height + extra
+        if self.height() != target:
+            self.resize(self.width(), target)
+
+    def showEvent(self, event) -> None:  # noqa: N802 -- Qt 框架回调固定命名
+        super().showEvent(event)
+        # 显示之前布局缓存不可靠；显示时布局已生效，按实际尺寸记下归属区以外的窗口高度。
+        self._namespace_rest_height = self.layout().sizeHint().height() - self.namespace_scroll.minimumHeight()
+        self._fit_namespace_scroll()
+
+    def _collect_namespace_overrides(self) -> dict[str, str]:
+        """把归属区的值合并回 namespace_overrides，未勾选的平台保持原样。"""
+        self._sync_namespace_values()
+        shown = self._shown_platforms()
+        return merge_namespace_overrides(
+            self._existing_overrides,
+            {platform: self._ns_values["platforms"].get(platform, "") for platform in shown},
+            {key: value for key, value in self._ns_values["devices"].items() if key[0] in shown},
+        )
+
+    @staticmethod
+    def _create_hint_label(text: str) -> QLabel:
+        hint = QLabel(text)
+        hint.setStyleSheet("color: #999999; font-size: 12px;")
+        return hint
+
+    @staticmethod
+    def _new_namespace_field(text: str) -> QLineEdit:
+        field = QLineEdit()
+        field.setFixedWidth(NAMESPACE_FIELD_WIDTH)
+        field.setText(text)
+        return field
+
+    @staticmethod
+    def _create_device_label(device_id: str, name: str) -> QLabel:
+        full_text = f"{device_id}  {name}" if name else device_id
+        label = QLabel()
+        label.setStyleSheet("color: #777777; font-size: 13px;")
+        # 设备行相对平台行缩进；限宽并中间省略，过长的设备名不挤压输入框，完整内容在悬停提示里。
+        # 缩进用 setIndent：QLabel 把 setContentsMargins 当作自身 margin，会让布局按内容区对齐而错位。
+        label.setIndent(12)
+        label.setMaximumWidth(NAMESPACE_LABEL_MAX_WIDTH)
+        label.ensurePolished()
+        label.setText(label.fontMetrics().elidedText(full_text, Qt.ElideMiddle, NAMESPACE_LABEL_MAX_WIDTH - 12))
+        label.setToolTip(full_text)
+        return label
+
     def _validate(self) -> bool:
         """验证输入。"""
         port_text = self.port_input.text().strip()
@@ -472,6 +753,8 @@ class SettingsWindow(QDialog):
             logger.warning(f"保存开机自启设置失败: {e}")
             # 不阻断，继续保存其它配置
 
+        namespace_overrides = self._collect_namespace_overrides()
+
         # Read original file content to preserve comments and format
         original_content = ""
         try:
@@ -492,6 +775,7 @@ class SettingsWindow(QDialog):
             original_content = self._update_yaml_value(original_content, "discover_ios_devices", "true" if self.discover_ios_checkbox.isChecked() else "false")
             original_content = self._update_yaml_value(original_content, "discover_harmony_mobile_devices", "true" if self.discover_harmony_mobile_checkbox.isChecked() else "false")
             original_content = self._update_yaml_value(original_content, "discover_harmony_pc_devices", "true" if self.discover_harmony_pc_checkbox.isChecked() else "false")
+            original_content = update_namespace_overrides_block(original_content, namespace_overrides)
 
             try:
                 with open(self.config_path, "w", encoding="utf-8") as f:
@@ -511,6 +795,10 @@ class SettingsWindow(QDialog):
             self._config["worker"]["ip"] = self.ip_input.text().strip() or None
             self._config["worker"]["port"] = int(self.port_input.text().strip())
             self._config["worker"]["namespace"] = self.namespace_input.text().strip()
+            if namespace_overrides:
+                self._config["worker"]["namespace_overrides"] = namespace_overrides
+            else:
+                self._config["worker"].pop("namespace_overrides", None)
             self._config["worker"]["discover_android_devices"] = self.discover_android_checkbox.isChecked()
             self._config["worker"]["discover_ios_devices"] = self.discover_ios_checkbox.isChecked()
             self._config["worker"]["discover_harmony_mobile_devices"] = self.discover_harmony_mobile_checkbox.isChecked()

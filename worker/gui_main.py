@@ -394,12 +394,21 @@ class GUIApp:
         logger.info("Worker stopped")
         self.tray_manager.update_tooltip()
 
+    def _get_namespace_devices(self) -> dict[str, list[dict]]:
+        """供设置窗口列出可单独指定命名空间的设备，只读内存中的设备快照。"""
+        if not self.worker:
+            return {}
+        return self.worker.get_worker_devices().get("devices", {})
+
     def _show_settings_dialog(self) -> None:
         """显示设置对话框（在 Qt 主线程中）。"""
         try:
             logger.info("Showing settings dialog")
             # 不再传入 config_path，让 SettingsWindow 内部获取
-            dialog = SettingsWindow(icon_path=self._icon_path)
+            dialog = SettingsWindow(
+                icon_path=self._icon_path,
+                device_provider=self._get_namespace_devices,
+            )
             result = dialog.exec_()
 
             if result == QDialog.Accepted:

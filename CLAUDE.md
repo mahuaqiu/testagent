@@ -72,6 +72,7 @@ PlatformManager (抽象基类)
 - 设备发现开关
 - 平台特定参数（browser_type、wda_base_port 等）
 - 解锁密码（`unlock.password`）
+- 命名空间归属：`namespace` 是默认命名空间，`namespace_overrides` 可把某个平台（`android`）或单台设备（`android/序列号`）注册到其它命名空间，解析优先级为设备级 → 平台级 → 默认。可在托盘设置窗口的「命名空间归属」中配置，留空表示沿用上一级。平台下发配置时 `namespace` 随平台更新，`namespace_overrides` 只在平台也下发了该字段时才被替换。
 
 文件管理、录屏、任务清理、升级超时以及日志文件和轮转参数由 `worker/constants.py` 统一维护，不再放入 YAML 或平台下发配置。日志级别由设置界面修改，单独保存在本机 `config/.log_level`；WebSocket 推流参数也由该代码文件维护。日志统一写入运行根目录 `logs/`（与 `data` 平级，不参与 data 的清理；`worker.log` 轮转、GUI 早期错误 `startup_error.log`），HDC server 日志与锁文件通过注入 TMP/TEMP 收拢到 `logs/hdc/`；托盘「日志」菜单直接打开该目录。
 

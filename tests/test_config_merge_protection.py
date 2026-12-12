@@ -70,3 +70,79 @@ def test_push_preserves_local_port_when_existing_missing(tmp_path) -> None:
 
     assert merged["worker"]["port"] == 8080
     assert merged["worker"]["ip"] == "10.9.9.9"
+
+
+def test_push_with_only_namespace_keeps_local_namespace_overrides(tmp_path) -> None:
+    """平台只下发 namespace 时按旧逻辑覆盖，本机 namespace_overrides 保持不变。"""
+    existing = tmp_path / "worker.yaml"
+    existing.write_text(
+        """worker:
+  namespace: meeting_public
+  namespace_overrides:
+    android: meeting_app
+    android/serial-001: meeting_gamma
+""",
+        encoding="utf-8",
+    )
+
+    merged = merge_config_with_local_protection(
+        """worker:
+  namespace: meeting_av
+""",
+        existing_config_path=str(existing),
+    )
+
+    assert merged["worker"]["namespace"] == "meeting_av"
+    assert merged["worker"]["namespace_overrides"] == {
+        "android": "meeting_app",
+        "android/serial-001": "meeting_gamma",
+    }
+
+
+def test_push_with_namespace_overrides_replaces_local_rules(tmp_path) -> None:
+    """平台同时下发 namespace_overrides 时整体以平台为准。"""
+    existing = tmp_path / "worker.yaml"
+    existing.write_text(
+        """worker:
+  namespace: meeting_public
+  namespace_overrides:
+    android: meeting_app
+    android/serial-001: meeting_gamma
+""",
+        encoding="utf-8",
+    )
+
+    merged = merge_config_with_local_protection(
+        """worker:
+  namespace: meeting_av
+  namespace_overrides:
+    harmony_pc: meeting_av_pc
+""",
+        existing_config_path=str(existing),
+    )
+
+    assert merged["worker"]["namespace"] == "meeting_av"
+    assert merged["worker"]["namespace_overrides"] == {"harmony_pc": "meeting_av_pc"}
+
+
+def test_push_with_empty_namespace_overrides_clears_local_rules(tmp_path) -> None:
+    """平台显式下发空的 namespace_overrides 视为清空本机规则。"""
+    existing = tmp_path / "worker.yaml"
+    existing.write_text(
+        """worker:
+  namespace: meeting_public
+  namespace_overrides:
+    android: meeting_app
+""",
+        encoding="utf-8",
+    )
+
+    merged = merge_config_with_local_protection(
+        """worker:
+  namespace: meeting_av
+  namespace_overrides: {}
+""",
+        existing_config_path=str(existing),
+    )
+
+    assert merged["worker"]["namespace_overrides"] == {}

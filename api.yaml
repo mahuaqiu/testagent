@@ -459,6 +459,8 @@ paths:
       description: |
         更新完整 YAML 配置。版本号必须为 YYYYMMDD-HHMMSS；更新成功后会异步触发 Worker 重启，
         本地 IP 和设备发现配置由 Worker 保留，不会被远端配置覆盖。
+        namespace 随平台下发更新；worker.namespace_overrides 按字段合并：平台下发了该字段则整体以平台为准，
+        未下发则保留本机配置。
       requestBody:
         required: true
         content:
