@@ -670,6 +670,25 @@ class WindowsPlatformManager(PlatformManager):
                 error=f"Failed to stop app: {e}",
             )
 
+    @staticmethod
+    def _win_control_submodule(name: str) -> Any:
+        """取 win_control 的子模块（display/audio），未安装或缺子模块时抛 ImportError。
+
+        display/audio 不是真实的子模块文件，而是 .pyd 初始化时挂在 win_control 模块
+        对象上的属性。Nuitka 打包后 .pyd 被按 win_control.win_control 加载，它注册的
+        模块名随之变成 win_control.win_control.display，`from win_control.display
+        import ...` 会 ModuleNotFoundError（源码运行时碰巧可用），所以只能 import
+        win_control 后按属性访问。
+        """
+        try:
+            import win_control
+        except ImportError as e:
+            raise ImportError(f"win-control module not installed: {e}") from e
+        try:
+            return getattr(win_control, name)
+        except AttributeError:
+            raise ImportError(f"win-control module has no '{name}' submodule") from None
+
     def _action_set_resolution(self, action: Action) -> ActionResult:
         """设置显示器分辨率。"""
         width = action.width
@@ -683,9 +702,9 @@ class WindowsPlatformManager(PlatformManager):
             )
 
         try:
-            from win_control.display import DisplayError, set_resolution
+            display = self._win_control_submodule("display")
             monitor_index = action.monitor_index
-            set_resolution(width, height, monitor_index)
+            display.set_resolution(width, height, monitor_index)
             # 分辨率变化后所有显示器几何信息失效，必须刷新缓存，
             # 否则后续点击会按旧几何换算导致错位。
             from worker.screen.monitor_utils import invalidate_monitors_cache
@@ -697,15 +716,15 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=f"Resolution set to {width}x{height} on {monitor_desc}",
             )
-        except ImportError:
-            # 注意：import 失败时 DisplayError 尚未绑定，ImportError 分支必须在前
+        except ImportError as e:
+            # 注意：import 失败时 display 尚未绑定，ImportError 分支必须在前
             return ActionResult(
                 number=0,
                 action_type="set_resolution",
                 status=ActionStatus.FAILED,
-                error="win-control module not installed",
+                error=str(e),
             )
-        except DisplayError as e:
+        except display.DisplayError as e:
             return ActionResult(
                 number=0,
                 action_type="set_resolution",
@@ -737,9 +756,9 @@ class WindowsPlatformManager(PlatformManager):
             )
 
         try:
-            from win_control.display import DisplayError, set_dpi
+            display = self._win_control_submodule("display")
             monitor_index = action.monitor_index
-            set_dpi(scale_int, monitor_index)
+            display.set_dpi(scale_int, monitor_index)
             # 缩放变化后所有显示器几何信息失效，必须刷新缓存，
             # 否则后续点击会按旧几何换算导致错位。
             from worker.screen.monitor_utils import invalidate_monitors_cache
@@ -751,14 +770,14 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=f"DPI scale set to {scale_int}% on {monitor_desc}",
             )
-        except ImportError:
+        except ImportError as e:
             return ActionResult(
                 number=0,
                 action_type="set_dpi",
                 status=ActionStatus.FAILED,
-                error="win-control module not installed",
+                error=str(e),
             )
-        except DisplayError as e:
+        except display.DisplayError as e:
             return ActionResult(
                 number=0,
                 action_type="set_dpi",
@@ -769,9 +788,9 @@ class WindowsPlatformManager(PlatformManager):
     def _action_restore_dpi(self, action: Action) -> ActionResult:
         """恢复 DPI 缩放为 100%。"""
         try:
-            from win_control.display import DisplayError, restore_dpi
+            display = self._win_control_submodule("display")
             monitor_index = action.monitor_index
-            restore_dpi(monitor_index)
+            display.restore_dpi(monitor_index)
             # 缩放变化后所有显示器几何信息失效，必须刷新缓存。
             from worker.screen.monitor_utils import invalidate_monitors_cache
             invalidate_monitors_cache()
@@ -782,14 +801,14 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=f"DPI scale restored to 100% on {monitor_desc}",
             )
-        except ImportError:
+        except ImportError as e:
             return ActionResult(
                 number=0,
                 action_type="restore_dpi",
                 status=ActionStatus.FAILED,
-                error="win-control module not installed",
+                error=str(e),
             )
-        except DisplayError as e:
+        except display.DisplayError as e:
             return ActionResult(
                 number=0,
                 action_type="restore_dpi",
@@ -821,9 +840,9 @@ class WindowsPlatformManager(PlatformManager):
             )
 
         try:
-            from win_control.display import DisplayError, set_orientation
+            display = self._win_control_submodule("display")
             monitor_index = action.monitor_index
-            set_orientation(degrees_int, monitor_index)
+            display.set_orientation(degrees_int, monitor_index)
             # 方向变化后所有显示器几何信息失效，必须刷新缓存，
             # 否则后续点击会按旧几何换算导致错位。
             from worker.screen.monitor_utils import invalidate_monitors_cache
@@ -835,14 +854,14 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=f"Orientation set to {degrees_int} degrees on {monitor_desc}",
             )
-        except ImportError:
+        except ImportError as e:
             return ActionResult(
                 number=0,
                 action_type="set_orientation",
                 status=ActionStatus.FAILED,
-                error="win-control module not installed",
+                error=str(e),
             )
-        except DisplayError as e:
+        except display.DisplayError as e:
             return ActionResult(
                 number=0,
                 action_type="set_orientation",
@@ -853,9 +872,9 @@ class WindowsPlatformManager(PlatformManager):
     def _action_restore_orientation(self, action: Action) -> ActionResult:
         """恢复显示方向为 0 度（横屏）。"""
         try:
-            from win_control.display import DisplayError, restore_orientation
+            display = self._win_control_submodule("display")
             monitor_index = action.monitor_index
-            restore_orientation(monitor_index)
+            display.restore_orientation(monitor_index)
             # 方向变化后所有显示器几何信息失效，必须刷新缓存。
             from worker.screen.monitor_utils import invalidate_monitors_cache
             invalidate_monitors_cache()
@@ -866,14 +885,14 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=f"Orientation restored to 0 degrees on {monitor_desc}",
             )
-        except ImportError:
+        except ImportError as e:
             return ActionResult(
                 number=0,
                 action_type="restore_orientation",
                 status=ActionStatus.FAILED,
-                error="win-control module not installed",
+                error=str(e),
             )
-        except DisplayError as e:
+        except display.DisplayError as e:
             return ActionResult(
                 number=0,
                 action_type="restore_orientation",
@@ -902,22 +921,22 @@ class WindowsPlatformManager(PlatformManager):
                     error="volume must be between 0 and 100",
                 )
 
-            from win_control.audio import AudioError, set_volume
-            set_volume(volume_int)
+            audio = self._win_control_submodule("audio")
+            audio.set_volume(volume_int)
             return ActionResult(
                 number=0,
                 action_type="set_volume",
                 status=ActionStatus.SUCCESS,
                 output=f"Volume set to {volume_int}",
             )
-        except ImportError:
+        except ImportError as e:
             return ActionResult(
                 number=0,
                 action_type="set_volume",
                 status=ActionStatus.FAILED,
-                error="win-control module not installed",
+                error=str(e),
             )
-        except AudioError as e:
+        except audio.AudioError as e:
             return ActionResult(
                 number=0,
                 action_type="set_volume",
@@ -946,12 +965,12 @@ class WindowsPlatformManager(PlatformManager):
             )
 
         try:
-            from win_control.audio import AudioError, disable_device, enable_device
+            audio = self._win_control_submodule("audio")
             if state == "enable":
-                enable_device(device)
+                audio.enable_device(device)
                 output = f"Device '{device}' enabled"
             else:
-                disable_device(device)
+                audio.disable_device(device)
                 output = f"Device '{device}' disabled"
 
             return ActionResult(
@@ -960,14 +979,14 @@ class WindowsPlatformManager(PlatformManager):
                 status=ActionStatus.SUCCESS,
                 output=output,
             )
-        except ImportError:
+        except ImportError as e:
             return ActionResult(
                 number=0,
                 action_type="audio_device",
                 status=ActionStatus.FAILED,
-                error="win-control module not installed",
+                error=str(e),
             )
-        except AudioError as e:
+        except audio.AudioError as e:
             return ActionResult(
                 number=0,
                 action_type="audio_device",

@@ -348,7 +348,7 @@ PlatformManager (抽象基类)
 {"action_type": "set_resolution", "width": 1920, "height": 1080, "monitor_index": 1}
 ```
 
-**依赖**：需要安装 `win-control` 模块（打包时自动包含）。
+**依赖**：需要安装 `win-control` 模块（打包时自动包含）。代码中必须 `import win_control` 后按属性访问（如 `win_control.display.set_resolution`，统一走 `WindowsPlatformManager._win_control_submodule`）；`display`/`audio` 是 `.pyd` 内的虚拟子模块，`from win_control.display import ...` 在 Nuitka 打包后会 `ModuleNotFoundError`，并被误报成 "win-control module not installed"。
 
 ### set_volume 设置音量（Windows 专用）
 
