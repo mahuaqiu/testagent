@@ -1,6 +1,6 @@
 """error_type 字段序列化与任务透传测试。"""
 
-from worker.task.result import ActionStatus, ActionResult, TaskResult, TaskStatus
+from worker.task.result import ActionResult, ActionStatus, TaskResult, TaskStatus
 
 
 def test_action_result_error_type_roundtrip():

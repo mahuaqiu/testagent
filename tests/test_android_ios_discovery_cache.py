@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from worker.discovery.android import AndroidDiscoverer
+from worker.discovery.device_info_cache import DeviceInfoCache
 from worker.discovery.ios import iOSDiscoverer
 from worker.discovery.version import query_android_version, query_ios_version
 
@@ -49,13 +50,10 @@ class FakeGoIOS:
 
 
 @pytest.fixture(autouse=True)
-def empty_caches():
-    """设备信息缓存是进程级状态，每个用例前后都清空。"""
-    AndroidDiscoverer._info_cache.clear()
-    iOSDiscoverer._info_cache.clear()
-    yield
-    AndroidDiscoverer._info_cache.clear()
-    iOSDiscoverer._info_cache.clear()
+def empty_caches(monkeypatch):
+    """设备信息缓存是进程级状态，每个用例换上空的独立缓存，结束后自动还原。"""
+    monkeypatch.setattr(AndroidDiscoverer, "_info_cache", DeviceInfoCache())
+    monkeypatch.setattr(iOSDiscoverer, "_info_cache", DeviceInfoCache())
 
 
 @pytest.fixture

@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from worker.discovery import harmony as harmony_module
+from worker.discovery.device_info_cache import DeviceInfoCache
 from worker.discovery.harmony import HarmonyDiscoverer, is_param_value
 from worker.discovery.version import query_harmony_version
 from worker.platforms.harmony_hdc import DeviceNotFoundError, HdcTarget
@@ -65,7 +66,7 @@ def isolated_discovery(monkeypatch):
     返回的 harness.clients 为已创建的客户端（每个代表一次设备信息查询），
     harness.profiles 可按 UDID 指定不完整的返回值。
     """
-    HarmonyDiscoverer._info_cache.clear()
+    monkeypatch.setattr(HarmonyDiscoverer, "_info_cache", DeviceInfoCache())
     harness = SimpleNamespace(clients=[], profiles={})
 
     def create_client(serial, hdc_path=None):
@@ -76,7 +77,6 @@ def isolated_discovery(monkeypatch):
     monkeypatch.setattr(harmony_module, "HarmonyHdcWrapper", create_client)
     monkeypatch.setattr(harmony_module, "_find_hdc_path", lambda configured_path=None: "hdc")
     yield harness
-    HarmonyDiscoverer._info_cache.clear()
 
 
 def test_device_info_is_queried_once_per_device(isolated_discovery):

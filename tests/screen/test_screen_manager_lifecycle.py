@@ -114,8 +114,9 @@ def test_mjpeg_frame_source_uses_injected_port():
 
 
 def test_mjpeg_frame_source_serializes_concurrent_stream_reads(monkeypatch):
-    import requests
     import time
+
+    import requests
 
     frame_one = b"\xff\xd8frame-one\xff\xd9"
     frame_two = b"\xff\xd8frame-two\xff\xd9"

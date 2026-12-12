@@ -147,7 +147,7 @@ def test_ocr_assert_negate_fails_immediately_when_found() -> None:
     result = OcrAssertAction().execute(platform, action)
 
     assert result.status == ActionStatus.FAILED
-    assert "expected not exist" in result.error
+    assert "发现了预期不存在的文字" in result.error
     assert platform.ocr_client.recognize_count == 2
 
 

@@ -1584,7 +1584,7 @@ def test_get_or_start_skips_device_process_cleanup_while_task_busy(monkeypatch) 
     assert calls == ["fport", "processes"]
 
 
-def _make_cold_start_manager(monkeypatch) -> "HarmonyOfficialSessionManager":
+def _make_cold_start_manager(monkeypatch) -> HarmonyOfficialSessionManager:
     manager = HarmonyOfficialSessionManager("harmony_pc")
     manager._settings["reconnect_attempts"] = 1
     manager._settings["reconnect_backoff_seconds"] = 0.01

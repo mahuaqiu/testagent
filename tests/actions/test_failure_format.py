@@ -82,7 +82,6 @@ def test_none_failure_fallback():
 def test_find_image_position_logs_structured_summary(caplog):
     """find 助手失败日志是一行结构化摘要，不再倾倒 ocr_response 整包。"""
     import logging
-    from types import SimpleNamespace
 
     from worker.actions.image import ImageClickAction
 
