@@ -12,6 +12,7 @@ from worker.actions.base import ActionExecutor
 from worker.actions.spec import ActionCancelledError, ActionTimedOutError
 from worker.constants import (
     ANDROID_KEYPAD_COORDINATES,
+    ANDROID_UNLOCK_SWIPE,
     HARMONY_KEYPAD_COORDINATES,
     HARMONY_MOBILE_UNLOCK_SWIPE,
     HARMONY_PC_PASSWORD_BOX,
@@ -142,6 +143,18 @@ class UnlockScreenAction(ActionExecutor):
                         status=ActionStatus.FAILED,
                         duration_ms=int((time.time() - start_time) * 1000),
                         error="Screen still off after wake attempt",
+                    )
+
+                # 3.2 Android：熄屏时就未锁屏（设备没有锁屏），唤醒即达成目标，不再做
+                #     滑动/密码输入，避免在桌面或应用里产生多余手势。
+                if platform.platform == "android" and not is_locked:
+                    logger.info("Android screen woken up and device was not locked, skipping unlock gestures")
+                    return ActionResult(
+                        number=0,
+                        action_type=self.name,
+                        status=ActionStatus.SUCCESS,
+                        duration_ms=int((time.time() - start_time) * 1000),
+                        output="Screen woken up; device was not locked",
                     )
 
                 # 唤醒改变了屏幕状态，刷新合并 dump 供 AOD 交互判断
@@ -435,11 +448,11 @@ class UnlockScreenAction(ActionExecutor):
             return True
 
         elif platform_type == "android":
-            # Android: 通过 uiautomator2 检测屏幕状态
+            # Android: keyguard 状态。不能只看 device.info['screenOn']：亮屏停在
+            # 锁屏/密码界面时它也是 True，会被判成已解锁。
             device = context or platform._device_clients.get(platform._current_device)
             if device:
-                info = device.info
-                return not info.get("screenOn", True)
+                return platform.is_locked(device)
             return True
 
         elif platform_type in self.HARMONY_PLATFORMS:
@@ -630,8 +643,10 @@ class UnlockScreenAction(ActionExecutor):
         elif platform_type == "android":
             device = context or platform._device_clients.get(platform._current_device)
             if device:
-                device.unlock()
-                logger.info("Android unlock via swipe")
+                # 上滑滑开无密码锁屏/唤出密码键盘。不能用 u2 的 device.unlock()：
+                # 它只在熄屏时才按键并滑动，而走到这里屏幕必然已亮，是空操作。
+                device.swipe(*ANDROID_UNLOCK_SWIPE)
+                logger.info("Android unlock via swipe up")
 
         elif platform_type == "harmony_mobile":
             hdc = context or platform._device_clients.get(platform._current_device)

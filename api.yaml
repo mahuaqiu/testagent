@@ -2169,7 +2169,7 @@ components:
   # 密码在 config/worker.yaml 的 unlock.password 中设置。
   # 点击坐标和解锁方式由 worker/constants.py 管理。
   # iOS 锁屏检测：GET /wda/locked
-  # Android 锁屏检测：device.info['screenOn']
+  # Android 锁屏检测：dumpsys window policy 的 KeyguardServiceDelegate showing（查询/解析失败回退 device.info['screenOn']）
   # 执行流程：检测锁屏 → 唤醒屏幕 → 滑动解锁 → 输入密码 → 验证解锁
   # 示例 1: 解锁 iOS 设备，密码 123456
   # {"action_type": "unlock_screen", "value": "123456"}

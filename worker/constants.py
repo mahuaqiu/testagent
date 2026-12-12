@@ -68,6 +68,9 @@ ANDROID_KEYPAD_COORDINATES = {
     },
 }
 
+# Android 解锁上滑手势（屏幕宽高比例坐标）：滑开无密码锁屏或唤出密码键盘。
+ANDROID_UNLOCK_SWIPE = (0.5, 0.75, 0.5, 0.2)
+
 HARMONY_KEYPAD_COORDINATES = {
     "1260x2720": {
         "1": {"x": 340, "y": 1475}, "2": {"x": 645, "y": 1475}, "3": {"x": 950, "y": 1475},

@@ -6,6 +6,7 @@ Android 平台执行引擎。
 """
 
 import logging
+import re
 import time
 from typing import Any
 
@@ -30,6 +31,27 @@ logger = logging.getLogger(__name__)
 # 就触发设备连接，所以放在模块导入时安装。
 if is_packaged():
     install_uiautomator2_resource_shim()
+
+# `dumpsys window policy` 的 KeyguardServiceDelegate dump 块：showing 是 WindowManager
+# 侧权威的锁屏状态，滑动锁与密码锁（含密码键盘）都为 true，熄屏后也保持 true。
+# showing 行紧跟头行，只在其后有限行内查找，避免误读更下方 keyguardStateMonitor 等子块。
+KEYGUARD_DELEGATE_HEADER = "KeyguardServiceDelegate"
+KEYGUARD_SHOWING_PATTERN = re.compile(r"^\s*(?:is[Ss]howing|showing)=(true|false)\s*$")
+KEYGUARD_SHOWING_SCAN_LINES = 6
+
+
+def parse_android_keyguard_showing(policy_dump: str) -> bool | None:
+    """解析 `dumpsys window policy` 输出中的 keyguard 显示状态，无法判断返回 None。"""
+    lines = policy_dump.splitlines()
+    for index, line in enumerate(lines):
+        if KEYGUARD_DELEGATE_HEADER not in line:
+            continue
+        for candidate in lines[index + 1 : index + 1 + KEYGUARD_SHOWING_SCAN_LINES]:
+            match = KEYGUARD_SHOWING_PATTERN.match(candidate)
+            if match:
+                return match.group(1) == "true"
+        return None
+    return None
 
 
 class AndroidPlatformManager(PlatformManager):
@@ -407,6 +429,27 @@ class AndroidPlatformManager(PlatformManager):
         """获取当前屏幕截图（兼容旧接口）。"""
         return self.take_screenshot(context)
 
+    def is_locked(self, device: Any = None) -> bool:
+        """检测锁屏：keyguard 显示即锁屏（滑动锁与密码锁都算）。
+
+        优先读 `dumpsys window policy` 的 KeyguardServiceDelegate 状态；查询或解析失败
+        时回退旧的熄屏代理（熄屏=锁屏），原有设备的行为不变。不能只看
+        device.info['screenOn']：亮屏停在锁屏/密码界面时它也是 True。
+        """
+        device = device or self._device_clients.get(self._current_device)
+        if not device:
+            return True
+
+        try:
+            policy_dump = device.shell("dumpsys window policy", timeout=10).output
+            showing = parse_android_keyguard_showing(policy_dump)
+            if showing is not None:
+                return showing
+            logger.warning("Failed to parse keyguard state from dumpsys window policy, falling back to screenOn")
+        except Exception as e:
+            logger.warning(f"Failed to query keyguard state via dumpsys window policy: {e}, falling back to screenOn")
+        return not device.info.get("screenOn", True)
+
     # ========== 动作执行 ==========
 
     def execute_action(self, context: Any, action: Action) -> ActionResult:
@@ -492,12 +535,12 @@ class AndroidPlatformManager(PlatformManager):
                 error="No device context",
             )
 
-        # 检测锁屏状态，如果锁屏则先解锁
+        # 检测锁屏状态，如果锁屏则先解锁。keyguard 显示即算锁屏：亮屏停在锁屏/密码
+        # 界面时也要先解锁，否则 app 会被拉起到锁屏底下。
         try:
-            info = device.info
-            is_screen_on = info.get("screenOn", True)
-            if not is_screen_on:
-                logger.info("Screen is off, performing auto unlock before start_app")
+            is_screen_on = device.info.get("screenOn", True)
+            if not is_screen_on or self.is_locked(device):
+                logger.info("Screen is off or locked, performing auto unlock before start_app")
                 unlock_result = self._auto_unlock(device)
                 if unlock_result.status != ActionStatus.SUCCESS:
                     return ActionResult(

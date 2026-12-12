@@ -246,7 +246,7 @@ PlatformManager (抽象基类)
 ```
 
 **执行流程**：
-1. 检测锁屏状态（iOS: `/wda/locked`，Android: `device.info['screenOn']`）
+1. 检测锁屏状态（iOS: `/wda/locked`；Android: `dumpsys window policy` 的 KeyguardServiceDelegate `showing`，查询/解析失败回退 `device.info['screenOn']`。不能只看 `screenOn`：亮屏停在锁屏/密码界面时它也是 `True`）
 2. 唤醒屏幕（如熄屏）
 3. 触发解锁界面（根据机型配置选择方式）
 4. 如果有密码：输入密码（固定坐标点击，带间隔）
