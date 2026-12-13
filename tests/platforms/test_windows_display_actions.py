@@ -44,7 +44,7 @@ def fake_display(monkeypatch):
     """注入 mock 的 win_control.display，返回 (module, invalidate_mock)。"""
     module = mock.MagicMock()
     module.DisplayError = FakeDisplayError
-    for name in ("set_resolution", "set_dpi", "restore_dpi", "set_orientation", "restore_orientation"):
+    for name in ("set_resolution", "set_dpi", "set_orientation"):
         setattr(module, name, mock.MagicMock())
 
     _inject_win_control(monkeypatch, "display", module)
@@ -152,26 +152,43 @@ def test_set_dpi_display_error(platform, fake_display):
     assert "Failed to set DPI scale" in result.error
 
 
-def test_restore_dpi_success(platform, fake_display):
-    module, invalidate = fake_display
-    action = Action(action_type="restore_dpi")
+def test_set_dpi_registry_synced_output_has_no_warning(platform, fake_display):
+    """win_control >= 0.1.7 返回 True 表示注册表已同步，输出不带提示。"""
+    module, _ = fake_display
+    module.set_dpi.return_value = True
+    action = Action(action_type="set_dpi", value=125)
 
     result = platform.execute_action(mock.MagicMock(), action)
 
     assert result.status == ActionStatus.SUCCESS
-    assert "100%" in result.output
-    module.restore_dpi.assert_called_once_with(None)
+    assert result.output == "DPI scale set to 125% on primary monitor"
+
+
+def test_set_dpi_registry_not_synced_still_succeeds(platform, fake_display):
+    """缩放已生效但注册表没同步时不能判失败，只在输出里告知（重启后不保持）。"""
+    module, invalidate = fake_display
+    module.set_dpi.return_value = False
+    action = Action(action_type="set_dpi", value=125)
+
+    result = platform.execute_action(mock.MagicMock(), action)
+
+    assert result.status == ActionStatus.SUCCESS
+    assert result.output == "DPI scale set to 125% on primary monitor (registry not synced)"
     invalidate.assert_called_once()
 
 
-def test_restore_dpi_display_error(platform, fake_display):
-    module, _ = fake_display
-    module.restore_dpi.side_effect = FakeDisplayError("boom")
+@pytest.mark.parametrize("action_type", ["restore_dpi", "restore_orientation"])
+def test_removed_restore_actions_are_rejected(platform, fake_display, action_type):
+    """restore_* 已移除：不再分发，也不会退化为别的 set 动作；恢复由上层用 set_dpi(100)/set_orientation(0)。"""
+    module, invalidate = fake_display
 
-    result = platform.execute_action(mock.MagicMock(), Action(action_type="restore_dpi"))
+    result = platform.execute_action(mock.MagicMock(), Action(action_type=action_type))
 
     assert result.status == ActionStatus.FAILED
-    assert "Failed to restore DPI scale" in result.error
+    assert result.error == f"Unknown action type: {action_type}"
+    module.set_dpi.assert_not_called()
+    module.set_orientation.assert_not_called()
+    invalidate.assert_not_called()
 
 
 def test_set_orientation_success(platform, fake_display):
@@ -207,27 +224,6 @@ def test_set_orientation_display_error(platform, fake_display):
 
     assert result.status == ActionStatus.FAILED
     assert "Failed to set orientation" in result.error
-
-
-def test_restore_orientation_success(platform, fake_display):
-    module, invalidate = fake_display
-    action = Action(action_type="restore_orientation", monitor_index=1)
-
-    result = platform.execute_action(mock.MagicMock(), action)
-
-    assert result.status == ActionStatus.SUCCESS
-    module.restore_orientation.assert_called_once_with(1)
-    invalidate.assert_called_once()
-
-
-def test_restore_orientation_display_error(platform, fake_display):
-    module, _ = fake_display
-    module.restore_orientation.side_effect = FakeDisplayError("boom")
-
-    result = platform.execute_action(mock.MagicMock(), Action(action_type="restore_orientation"))
-
-    assert result.status == ActionStatus.FAILED
-    assert "Failed to restore orientation" in result.error
 
 
 def test_set_volume_success(platform, fake_audio):
@@ -306,9 +302,7 @@ def test_audio_device_error(platform, fake_audio):
     [
         lambda: Action(action_type="set_resolution", width=1920, height=1080),
         lambda: Action(action_type="set_dpi", value=100),
-        lambda: Action(action_type="restore_dpi"),
         lambda: Action(action_type="set_orientation", value=0),
-        lambda: Action(action_type="restore_orientation"),
     ],
 )
 def test_display_submodule_reached_by_attribute_not_from_import(platform, fake_display, make_action):
@@ -340,9 +334,7 @@ def test_audio_submodule_reached_by_attribute_not_from_import(platform, fake_aud
     [
         Action(action_type="set_resolution", width=1920, height=1080),
         Action(action_type="set_dpi", value=100),
-        Action(action_type="restore_dpi"),
         Action(action_type="set_orientation", value=0),
-        Action(action_type="restore_orientation"),
         Action(action_type="set_volume", value=20),
         Action(action_type="audio_device", device="扬声器", state="enable"),
     ],

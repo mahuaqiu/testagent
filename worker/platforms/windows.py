@@ -68,9 +68,10 @@ class WindowsPlatformManager(PlatformManager):
     """
 
     # Windows 平台特有动作
+    # 恢复缩放/方向不单设动作：上层用 set_dpi(100) / set_orientation(0) 恢复
     SUPPORTED_ACTIONS: set[str] = {
         "start_app", "stop_app", "set_resolution", "set_volume", "audio_device",
-        "set_dpi", "restore_dpi", "set_orientation", "restore_orientation",
+        "set_dpi", "set_orientation",
         "right_click", "move", "paste", "scroll", "activate_window", "close_window",
         "start_recording", "stop_recording",
     }
@@ -550,12 +551,8 @@ class WindowsPlatformManager(PlatformManager):
                 result = self._action_set_resolution(action)
             elif action.action_type == "set_dpi":
                 result = self._action_set_dpi(action)
-            elif action.action_type == "restore_dpi":
-                result = self._action_restore_dpi(action)
             elif action.action_type == "set_orientation":
                 result = self._action_set_orientation(action)
-            elif action.action_type == "restore_orientation":
-                result = self._action_restore_orientation(action)
             elif action.action_type == "set_volume":
                 result = self._action_set_volume(action)
             elif action.action_type == "audio_device":
@@ -733,7 +730,10 @@ class WindowsPlatformManager(PlatformManager):
             )
 
     def _action_set_dpi(self, action: Action) -> ActionResult:
-        """设置 DPI 缩放百分比（value 传缩放百分比，仅支持系统档位：100/125/150/175/200/225/250/300/350/400/450/500）。"""
+        """设置 DPI 缩放百分比（value 传缩放百分比，仅支持系统档位：100/125/150/175/200/225/250/300/350/400/450/500）。
+
+        即时生效并写入注册表（重启后保持）；恢复 100% 同样用本动作传 value=100。
+        """
         scale = action.value
         if scale is None:
             return ActionResult(
@@ -758,17 +758,21 @@ class WindowsPlatformManager(PlatformManager):
         try:
             display = self._win_control_submodule("display")
             monitor_index = action.monitor_index
-            display.set_dpi(scale_int, monitor_index)
+            # win_control >= 0.1.7 返回注册表是否同步成功；False 表示缩放已生效但重启后不保持
+            registry_synced = display.set_dpi(scale_int, monitor_index)
             # 缩放变化后所有显示器几何信息失效，必须刷新缓存，
             # 否则后续点击会按旧几何换算导致错位。
             from worker.screen.monitor_utils import invalidate_monitors_cache
             invalidate_monitors_cache()
             monitor_desc = f"monitor {monitor_index}" if monitor_index else "primary monitor"
+            output = f"DPI scale set to {scale_int}% on {monitor_desc}"
+            if registry_synced is False:
+                output += " (registry not synced)"
             return ActionResult(
                 number=0,
                 action_type="set_dpi",
                 status=ActionStatus.SUCCESS,
-                output=f"DPI scale set to {scale_int}% on {monitor_desc}",
+                output=output,
             )
         except ImportError as e:
             return ActionResult(
@@ -785,39 +789,11 @@ class WindowsPlatformManager(PlatformManager):
                 error=f"Failed to set DPI scale: {e}",
             )
 
-    def _action_restore_dpi(self, action: Action) -> ActionResult:
-        """恢复 DPI 缩放为 100%。"""
-        try:
-            display = self._win_control_submodule("display")
-            monitor_index = action.monitor_index
-            display.restore_dpi(monitor_index)
-            # 缩放变化后所有显示器几何信息失效，必须刷新缓存。
-            from worker.screen.monitor_utils import invalidate_monitors_cache
-            invalidate_monitors_cache()
-            monitor_desc = f"monitor {monitor_index}" if monitor_index else "primary monitor"
-            return ActionResult(
-                number=0,
-                action_type="restore_dpi",
-                status=ActionStatus.SUCCESS,
-                output=f"DPI scale restored to 100% on {monitor_desc}",
-            )
-        except ImportError as e:
-            return ActionResult(
-                number=0,
-                action_type="restore_dpi",
-                status=ActionStatus.FAILED,
-                error=str(e),
-            )
-        except display.DisplayError as e:
-            return ActionResult(
-                number=0,
-                action_type="restore_dpi",
-                status=ActionStatus.FAILED,
-                error=f"Failed to restore DPI scale: {e}",
-            )
-
     def _action_set_orientation(self, action: Action) -> ActionResult:
-        """设置显示方向（value 传角度：0/90/180/270 度）。"""
+        """设置显示方向（value 传角度：0/90/180/270 度）。
+
+        写入系统持久化配置（重启后保持）；恢复横屏同样用本动作传 value=0。
+        """
         degrees = action.value
         if degrees is None:
             return ActionResult(
@@ -867,37 +843,6 @@ class WindowsPlatformManager(PlatformManager):
                 action_type="set_orientation",
                 status=ActionStatus.FAILED,
                 error=f"Failed to set orientation: {e}",
-            )
-
-    def _action_restore_orientation(self, action: Action) -> ActionResult:
-        """恢复显示方向为 0 度（横屏）。"""
-        try:
-            display = self._win_control_submodule("display")
-            monitor_index = action.monitor_index
-            display.restore_orientation(monitor_index)
-            # 方向变化后所有显示器几何信息失效，必须刷新缓存。
-            from worker.screen.monitor_utils import invalidate_monitors_cache
-            invalidate_monitors_cache()
-            monitor_desc = f"monitor {monitor_index}" if monitor_index else "primary monitor"
-            return ActionResult(
-                number=0,
-                action_type="restore_orientation",
-                status=ActionStatus.SUCCESS,
-                output=f"Orientation restored to 0 degrees on {monitor_desc}",
-            )
-        except ImportError as e:
-            return ActionResult(
-                number=0,
-                action_type="restore_orientation",
-                status=ActionStatus.FAILED,
-                error=str(e),
-            )
-        except display.DisplayError as e:
-            return ActionResult(
-                number=0,
-                action_type="restore_orientation",
-                status=ActionStatus.FAILED,
-                error=f"Failed to restore orientation: {e}",
             )
 
     def _action_set_volume(self, action: Action) -> ActionResult:

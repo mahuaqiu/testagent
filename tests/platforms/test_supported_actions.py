@@ -73,19 +73,26 @@ def test_desktop_platforms_support_activate_window() -> None:
 
 
 def test_display_control_actions_are_windows_only() -> None:
-    """缩放/方向控制契约：仅 Windows 声明，其他平台不得混入（依赖 win-control C 扩展）。"""
+    """缩放/方向控制契约：仅 Windows 声明，其他平台不得混入（依赖 win-control C 扩展）。
+
+    不设 restore_* 动作：恢复由上层用 set_dpi(100) / set_orientation(0) 完成，任何平台都不得声明。
+    """
     windows = WindowsPlatformManager(PlatformConfig())
-
-    for action_type in ("set_dpi", "restore_dpi", "set_orientation", "restore_orientation"):
-        assert windows.is_action_supported(action_type)
-
-    for manager in (
+    all_managers = [
         AndroidPlatformManager(PlatformConfig()),
         iOSPlatformManager(PlatformConfig()),
         MacPlatformManager(PlatformConfig()),
         WebPlatformManager(PlatformConfig()),
         HarmonyPlatformManager(PlatformConfig(), device_type="harmony_mobile"),
         HarmonyPlatformManager(PlatformConfig(), device_type="harmony_pc"),
-    ):
-        for action_type in ("set_dpi", "restore_dpi", "set_orientation", "restore_orientation"):
+    ]
+
+    for action_type in ("set_dpi", "set_orientation"):
+        assert windows.is_action_supported(action_type)
+
+    for manager in all_managers:
+        for action_type in ("set_dpi", "set_orientation", "restore_dpi", "restore_orientation"):
             assert not manager.is_action_supported(action_type)
+
+    for action_type in ("restore_dpi", "restore_orientation"):
+        assert not windows.is_action_supported(action_type)
