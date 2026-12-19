@@ -66,7 +66,7 @@ class ImageClickAction(BaseActionExecutor):
         threshold = action.threshold if action.threshold is not None else 0.9
         index = action.index if action.index is not None else 0
         position = self._find_image_position(
-            platform, screenshot, action.image_base64, threshold, index
+            platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
         )
 
         if not position:
@@ -147,7 +147,7 @@ class ImageWaitAction(BaseActionExecutor):
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_image_position(
-                platform, screenshot, action.image_base64, threshold, index
+                platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
             )
             return position is not None
 
@@ -174,7 +174,7 @@ class ImageWaitAction(BaseActionExecutor):
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_image_position(
-                platform, screenshot, action.image_base64, threshold, index
+                platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
             )
 
             if position:
@@ -247,7 +247,7 @@ class ImageAssertAction(BaseActionExecutor):
                     screenshot = self._crop_region(screenshot, action.region)
                 last_screenshot = screenshot
                 position = self._find_image_position(
-                    platform, screenshot, action.image_base64, threshold, index
+                    platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
                 )
 
                 if action.negate:
@@ -359,6 +359,7 @@ class ImageClickNearTextAction(BaseActionExecutor):
             action.value,  # filter_text
             max_distance=max_distance,
             threshold=threshold,
+            check_color=action.check_color,
         )
 
         if not match:
@@ -435,7 +436,7 @@ class ImageMoveAction(BaseActionExecutor):
         threshold = action.threshold if action.threshold is not None else 0.9
         index = action.index if action.index is not None else 0
         position = self._find_image_position(
-            platform, screenshot, action.image_base64, threshold, index
+            platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
         )
 
         if not position:
@@ -512,7 +513,7 @@ class ImageDoubleClickAction(BaseActionExecutor):
         threshold = action.threshold if action.threshold is not None else 0.9
         index = action.index if action.index is not None else 0
         position = self._find_image_position(
-            platform, screenshot, action.image_base64, threshold, index
+            platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
         )
 
         if not position:
@@ -634,7 +635,7 @@ class OcrClickSameRowImageAction(BaseActionExecutor):
         threshold = action.threshold if action.threshold is not None else 0.9
         target_index = action.target_index if action.target_index is not None else 0
         target_position = self._find_image_position(
-            platform, cropped_bytes, action.image_base64, threshold, target_index
+            platform, cropped_bytes, action.image_base64, threshold, target_index, check_color=action.check_color
         )
 
         if not target_position:
@@ -766,7 +767,7 @@ class OcrCheckSameRowImageAction(BaseActionExecutor):
         threshold = action.threshold if action.threshold is not None else 0.9
         target_index = action.target_index if action.target_index is not None else 0
         target_position = self._find_image_position(
-            platform, cropped_bytes, action.image_base64, threshold, target_index
+            platform, cropped_bytes, action.image_base64, threshold, target_index, check_color=action.check_color
         )
 
         # 返回结果（始终 SUCCESS，通过 output 返回存在性）
@@ -848,7 +849,7 @@ class ImageExistAction(BaseActionExecutor):
         threshold = action.threshold if action.threshold is not None else 0.9
         index = action.index if action.index is not None else 0
         position = self._find_image_position(
-            platform, screenshot, action.image_base64, threshold, index
+            platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
         )
 
         # 返回结果（始终 SUCCESS，通过 output 返回存在性）

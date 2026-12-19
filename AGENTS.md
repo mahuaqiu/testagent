@@ -130,6 +130,7 @@ autotest/
 - `offset`: 相对于识别结果的偏移量 `{"x": 横向偏移, "y": 纵向偏移}`，**可选**
 - `timeout`: 超时时间（毫秒），默认 5000，**可选**
 - `threshold`: 图像匹配阈值，默认 0.9，**可选**
+- `check_color`: 图像匹配是否做颜色校验，默认 true；`false` 时只用灰度相似度判定，**可选**
 - `text`: 输入的文本内容，**必填**（用于 ocr_input、input）
 - `x`, `y`: 坐标位置，**必填**（用于 click、input、scroll）
 - `from`, `to`: 滑动起始和结束坐标，**必填**（用于 swipe）

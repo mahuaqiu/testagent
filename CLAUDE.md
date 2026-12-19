@@ -139,6 +139,7 @@ PlatformManager (抽象基类)
 | `index` | 选择第几个匹配结果（默认 0） | ocr_click, ocr_input, ocr_move, ocr_exist, image_click, image_wait, image_assert, image_move, image_exist |
 | `offset` | 点击偏移 `{"x": 10, "y": 5}` | 所有点击类动作、move 类动作 |
 | `threshold` | 图像匹配阈值（默认 0.9） | image_* 动作 |
+| `check_color` | 图像匹配是否做颜色校验（默认 `true`）：`false` 时只用灰度相似度判定，灰度达到 `threshold` 即命中；用于形状固定但颜色随状态/主题变化的模板。灰度阈值 `threshold` 不受影响 | image_* 动作 |
 | `timeout` | 超时时间（默认 30000ms） | wait 类动作 |
 | `end_x`, `end_y` | 拖拽终点坐标 | swipe, drag |
 | `value`（scroll） | 滚动齿格数（默认 3，最小 1）：正数向下滚、负数向上滚；Windows 1 齿=120 wheel delta，鸿蒙 PC 1 齿=一条 uinput 注入，Web browser 层 1 齿约 120px | scroll |

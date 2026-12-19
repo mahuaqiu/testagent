@@ -71,7 +71,7 @@ class _FakePlatform(PlatformManager):
     def _find_all_text_positions(self, image_bytes, text):
         return [(10, 20)]
 
-    def _find_all_image_positions(self, source_bytes, template_base64, threshold=0.9):
+    def _find_all_image_positions(self, source_bytes, template_base64, threshold=0.9, check_color=True):
         return [(30, 40)]
 
 

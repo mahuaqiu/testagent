@@ -136,6 +136,10 @@ class Action:
     # 断言参数
     negate: bool = False                  # 断言不存在（ocr_assert/image_assert 专用）
 
+    # 图像匹配参数：是否执行颜色校验关。False 时只用灰度相似度判定
+    # （灰度过阈值即命中），用于形状相同但颜色随状态/主题变化的模板
+    check_color: bool = True
+
     # Web 代理参数（start_app 专用）
     # 格式："http://user:pass@proxy.example.com:8080" 或 "http://proxy.example.com:8080"
     # 默认 None 表示显式禁用代理（不走系统代理）
@@ -229,6 +233,7 @@ class Action:
             name=data.get("name"),
             window_class=data.get("window_class") or data.get("class"),
             negate=data.get("negate", False),
+            check_color=data.get("check_color", True),
             proxy=data.get("proxy"),
             token_headers=data.get("token_headers"),
             fps=data.get("fps"),
@@ -321,6 +326,8 @@ class Action:
             result["window_class"] = self.window_class
         if self.negate:
             result["negate"] = self.negate
+        if not self.check_color:  # 默认 True，只有 False 时才输出
+            result["check_color"] = self.check_color
         if self.proxy is not None:
             result["proxy"] = self.proxy
         if self.token_headers is not None:

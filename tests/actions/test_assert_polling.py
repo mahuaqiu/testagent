@@ -88,7 +88,7 @@ class _FakePlatform(PlatformManager):
     def _find_text_position_cached(self, text, match_mode="exact", index=0, ocr_results=None):
         return (10, 20) if self.check_count >= self.found_after else None
 
-    def _find_image_position(self, source_bytes, template_base64, threshold=0.9, index=0):
+    def _find_image_position(self, source_bytes, template_base64, threshold=0.9, index=0, check_color=True):
         return (30, 40) if self.check_count >= self.found_after else None
 
 

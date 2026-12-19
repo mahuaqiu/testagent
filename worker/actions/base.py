@@ -326,7 +326,8 @@ class BaseActionExecutor(ActionExecutor):
         source_bytes: bytes,
         template_base64: str,
         threshold: float = 0.9,
-        index: int = 0
+        index: int = 0,
+        check_color: bool = True,
     ) -> tuple[int, int] | None:
         """
         在源图像中查找模板图像位置。
@@ -337,17 +338,21 @@ class BaseActionExecutor(ActionExecutor):
             template_base64: 模板图像 base64 编码
             threshold: 匹配阈值
             index: 选择第几个匹配结果
+            check_color: 是否执行颜色校验，False 时只用灰度相似度判定
 
         Returns:
             匹配中心坐标 (x, y)，未找到返回 None
         """
-        position = platform._find_image_position(source_bytes, template_base64, threshold, index)
+        position = platform._find_image_position(
+            source_bytes, template_base64, threshold, index, check_color=check_color
+        )
 
         # 图像匹配失败时打一行可读摘要（与报告文案同源，不再倾倒原始响应）
         if position is None and platform.ocr_client:
             failure = self._get_last_failure(platform) or {}
             logger.warning(
                 f"Image match failed: threshold={threshold}, index={index}, "
+                f"color={'on' if check_color else 'off'}, "
                 f"reason={failure.get('not_found_reason')}, best={failure.get('best_confidence')}, "
                 f"error={failure.get('error')}"
             )

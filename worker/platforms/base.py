@@ -363,6 +363,10 @@ class PlatformManager(ABC):
             all_texts = self.ocr_client.find_all_texts(image_bytes, actual_text)
             if all_texts and len(all_texts) > index:
                 return all_texts[index].center
+            if all_texts:
+                # 文字能找到，但数量不够 index 指定的第几个：记下实际匹配数，
+                # 报告据此说明原因，而不是笼统的"未找到文本"
+                self.ocr_client.note_failure("index_out_of_range", matched_count=len(all_texts))
         return None
 
     def _find_text_position_cached(
@@ -401,7 +405,7 @@ class PlatformManager(ABC):
         # 在本地结果中查找（不调用 OCR 服务）
         return self.ocr_client.find_text_in_results(ocr_results, text, match_mode, index)
 
-    def _find_image_position(self, source_bytes: bytes, template_base64: str, threshold: float = 0.9, index: int = 0) -> tuple[int, int] | None:
+    def _find_image_position(self, source_bytes: bytes, template_base64: str, threshold: float = 0.9, index: int = 0, check_color: bool = True) -> tuple[int, int] | None:
         """
         在源图像中查找模板图像位置，支持 index 参数选择第几个匹配结果。
 
@@ -410,6 +414,7 @@ class PlatformManager(ABC):
             template_base64: 模板图像 base64 编码
             threshold: 匹配阈值
             index: 选择第几个匹配结果（0=第一个，1=第二个，以此类推）
+            check_color: 是否执行颜色校验，False 时只用灰度相似度判定
 
         Returns:
             tuple[int, int] | None: 匹配中心坐标 (x, y)
@@ -427,14 +432,17 @@ class PlatformManager(ABC):
 
         if index == 0:
             # 使用原有的 find_image，只返回第一个结果
-            match = self.ocr_client.find_image(source_bytes, template_bytes, threshold=threshold)
+            match = self.ocr_client.find_image(source_bytes, template_bytes, threshold=threshold, check_color=check_color)
             if match:
                 return match.center
         else:
             # index > 0 时，获取所有匹配结果
-            matches = self.ocr_client.match_image(source_bytes, template_bytes, threshold=threshold, multi_target=True)
+            matches = self.ocr_client.match_image(source_bytes, template_bytes, threshold=threshold, multi_target=True, check_color=check_color)
             if matches and len(matches) > index:
                 return matches[index].center
+            if matches:
+                # 图片能匹配到，但数量不够 index 指定的第几个
+                self.ocr_client.note_failure("index_out_of_range", matched_count=len(matches))
         return None
 
     def _find_all_text_positions(self, image_bytes: bytes, text: str) -> list[tuple[int, int]]:
@@ -465,7 +473,8 @@ class PlatformManager(ABC):
         self,
         source_bytes: bytes,
         template_base64: str,
-        threshold: float = 0.9
+        threshold: float = 0.9,
+        check_color: bool = True,
     ) -> list[tuple[int, int]]:
         """
         获取所有匹配图片的坐标列表。
@@ -474,6 +483,7 @@ class PlatformManager(ABC):
             source_bytes: 源图像数据
             template_base64: 模板图像 base64
             threshold: 匹配阈值
+            check_color: 是否执行颜色校验，False 时只用灰度相似度判定
 
         Returns:
             坐标列表 [(x1, y1), (x2, y2), ...]
@@ -490,7 +500,7 @@ class PlatformManager(ABC):
         template_bytes = self._base64_to_bytes(template_base64)
 
         # 获取所有匹配结果
-        matches = self.ocr_client.match_image(source_bytes, template_bytes, threshold=threshold, multi_target=True)
+        matches = self.ocr_client.match_image(source_bytes, template_bytes, threshold=threshold, multi_target=True, check_color=check_color)
         positions = [m.center for m in matches]
         logger.debug(f"Found {len(positions)} image positions with threshold={threshold}")
 

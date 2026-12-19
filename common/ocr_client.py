@@ -171,6 +171,15 @@ class OCRClient:
         }
         return self._last_failure
 
+    def note_failure(self, reason: str, **extra) -> dict:
+        """记录客户端内部判定出的未命中原因（如 index 超出实际匹配数）。
+
+        这类情况 OCR 服务返回的是成功，_record_failure 不会被触发；
+        写成同样的诊断结构，动作层照常经 get_last_failure 读取并生成报告文案。
+        """
+        self._last_failure = {"status": "success", "not_found_reason": reason, **extra}
+        return self._last_failure
+
     def recognize(
         self,
         image_bytes: bytes,
@@ -318,6 +327,7 @@ class OCRClient:
         threshold: float = 0.9,
         method: str = "template",
         multi_target: bool = False,
+        check_color: bool = True,
         source_image_quality: int = 80,
         preserve_source_jpeg: bool = True,
         reference_image_quality: int = 80,
@@ -333,6 +343,7 @@ class OCRClient:
             threshold: 匹配阈值（0-1）。
             method: 匹配方法（template/feature）。
             multi_target: 是否多目标匹配。
+            check_color: 是否执行颜色校验，False 时只用灰度相似度判定。
 
         Returns:
             list[MatchResult]: 匹配结果列表。
@@ -353,6 +364,7 @@ class OCRClient:
             "confidence_threshold": threshold,
             "method": method,
             "multi_target": multi_target,
+            "check_color": check_color,
         })
 
         if response.get("status") != "success":
@@ -389,6 +401,7 @@ class OCRClient:
         template_bytes: bytes,
         threshold: float = 0.9,
         method: str = "template",
+        check_color: bool = True,
         source_image_quality: int = 80,
         preserve_source_jpeg: bool = True,
         reference_image_quality: int = 80,
@@ -401,6 +414,7 @@ class OCRClient:
             template_bytes: 模板图像字节数据。
             threshold: 匹配阈值。
             method: 匹配方法。
+            check_color: 是否执行颜色校验，False 时只用灰度相似度判定。
 
         Returns:
             MatchResult | None: 匹配结果，未找到返回 None。
@@ -410,6 +424,7 @@ class OCRClient:
             template_bytes,
             threshold,
             method,
+            check_color=check_color,
             source_image_quality=source_image_quality,
             preserve_source_jpeg=preserve_source_jpeg,
             reference_image_quality=reference_image_quality,
@@ -424,6 +439,7 @@ class OCRClient:
         max_distance: int = 500,
         threshold: float = 0.9,
         method: str = "template",
+        check_color: bool = True,
         source_image_quality: int = 80,
         preserve_source_jpeg: bool = True,
         reference_image_quality: int = 80,
@@ -440,6 +456,7 @@ class OCRClient:
             max_distance: 最大搜索距离（像素）。
             threshold: 匹配阈值。
             method: 匹配方法（template/feature）。
+            check_color: 是否执行颜色校验，False 时只用灰度相似度判定。
 
         Returns:
             MatchResult | None: 匹配结果，未找到返回 None。
@@ -464,6 +481,7 @@ class OCRClient:
             "max_distance": max_distance,
             "confidence_threshold": threshold,
             "method": method,
+            "check_color": check_color,
         })
 
         if response.get("status") != "success":

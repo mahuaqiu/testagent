@@ -1473,6 +1473,15 @@ components:
           type: number
           default: 0.9
           description: "图像匹配阈值（0.0-1.0），仅用于 image_* 动作。值越高匹配越严格，默认 0.9"
+        check_color:
+          type: boolean
+          default: true
+          description: |
+            图像匹配是否执行颜色校验，用于所有图像匹配动作（image_* 与 *_same_row_image）：
+            - true（默认）: 灰度相似度和颜色相似度都达到 threshold 才算命中
+            - false: 只用灰度相似度判定，灰度达到 threshold 即命中（关闭颜色关后未命中原因不会再是 color_check_failed）
+            - 适用场景：模板形状固定但颜色随状态/主题变化的图标，关闭颜色判断避免误判为不存在
+            示例：{"action_type": "image_exist", "image_base64": "<base64_encoded_image>", "threshold": 0.9, "check_color": false}
         negate:
           type: boolean
           default: false
@@ -1939,6 +1948,8 @@ components:
   # {"action_type": "image_exist", "image_base64": "<base64_encoded_image>", "threshold": 0.9}
   # 示例 2: 检查第二个匹配的图像是否存在
   # {"action_type": "image_exist", "image_base64": "<base64_encoded_image>", "index": 1}
+  # 示例 3: 只用灰度判断（模板颜色会随状态/主题变化时关闭颜色校验）
+  # {"action_type": "image_exist", "image_base64": "<base64_encoded_image>", "check_color": false}
 
   # ---------- 坐标动作 ----------
   # click - 点击指定坐标

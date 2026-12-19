@@ -87,6 +87,7 @@ class ImageGetPositionExecutor(BaseActionExecutor):
     """获取图片坐标列表。"""
 
     name = "image_get_position"
+    requires_ocr = True
 
     def execute(self, platform: "PlatformManager", action: Action, context: object | None = None) -> ActionResult:
         """执行图像坐标获取。
@@ -99,6 +100,12 @@ class ImageGetPositionExecutor(BaseActionExecutor):
         Returns:
             ActionResult: 包含坐标列表的结果
         """
+        # 检查 OCR 客户端（图像匹配同样经由 OCR 服务；缺失时按失败返回，
+        # 而不是返回空列表被误报成"未找到目标图片"）
+        error = self._check_ocr_client(platform)
+        if error:
+            return error
+
         # 检查图片参数
         if not action.image_base64:
             return ActionResult(
@@ -122,7 +129,9 @@ class ImageGetPositionExecutor(BaseActionExecutor):
         threshold = action.threshold if action.threshold else 0.9
 
         # 获取所有匹配图片的坐标
-        positions = platform._find_all_image_positions(screenshot, action.image_base64, threshold)
+        positions = platform._find_all_image_positions(
+            screenshot, action.image_base64, threshold, check_color=action.check_color
+        )
 
         # 转换为列表格式 [[x1, y1], [x2, y2], ...]
         positions_list = [[p[0], p[1]] for p in positions]

@@ -56,6 +56,21 @@ def format_find_failure(
     best = failure.get("best_confidence")
     best_color = failure.get("best_color_confidence")
 
+    if reason == "index_out_of_range":
+        # 目标能找到，但数量不够 index 指定的第几个
+        matched = failure.get("matched_count")
+        if kind == "image":
+            name = f"目标图片{img_name}"
+            error_type = "其他"
+        else:
+            name = f"文本{text_name}"
+            error_type = "文本未找到"
+        if name.endswith('"'):
+            name += " "
+        if matched is None:
+            return (f"未找到{name}的第 {index + 1} 个匹配", error_type)
+        return (f"未找到{name}的第 {index + 1} 个匹配（屏幕上实际匹配到 {matched} 个）", error_type)
+
     if reason == "color_check_failed":
         details = []
         if best is not None:
@@ -127,6 +142,7 @@ def build_find_diagnostic(
             "best_confidence",
             "best_color_confidence",
             "nearest_distance",
+            "matched_count",
         ):
             value = failure.get(key)
             if value is not None:
@@ -141,7 +157,10 @@ def build_text_not_found_diagnostic(
     index: int = 0,
 ) -> dict:
     """区分 OCR 服务故障、空识别和识别到文字但目标未出现。"""
-    if failure and failure.get("status") == "error":
+    # 服务故障、以及 worker 自己判定的 index 超出匹配数，原因已经明确，不再按 ocr_info 重新推断
+    if failure and (
+        failure.get("status") == "error" or failure.get("not_found_reason") == "index_out_of_range"
+    ):
         selected = failure
     else:
         selected = {
