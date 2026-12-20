@@ -157,12 +157,26 @@ class Reporter:
                 json=payload,
             )
             response.raise_for_status()
+            result = response.json()
+            logger.info(
+                "平台已响应缩略图上报："
+                f"status={result.get('status', 'unknown')} device={device_type}/{device_sn or '-'} "
+                f"ip={ip} namespace={namespace} size={width}x{height} bytes={len(thumbnail)}"
+            )
             return True
 
         except httpx.HTTPStatusError as e:
-            logger.warning(f"Failed to report screenshot thumbnail (HTTP {e.response.status_code}): {e}")
+            body = e.response.text[:300].replace("\r", " ").replace("\n", " ")
+            logger.warning(
+                "平台拒绝缩略图上报："
+                f"HTTP {e.response.status_code} device={device_type}/{device_sn or '-'} "
+                f"ip={ip} namespace={namespace} response={body}"
+            )
         except Exception as e:
-            logger.warning(f"Failed to report screenshot thumbnail: {e}")
+            logger.warning(
+                "缩略图上报请求失败："
+                f"device={device_type}/{device_sn or '-'} ip={ip} namespace={namespace} error={e}"
+            )
         return False
 
     def close(self):

@@ -20,6 +20,7 @@ from common.ocr_client import OCRClient
 from common.packaging import get_base_dir
 from common.request_context import get_request_id
 from common.utils import compress_image_to_jpeg
+from worker.actions.base import take_last_screen
 from worker.actions.spec import ActionCancelledError, ActionTimedOutError, ExecutionControl
 from worker.config import PlatformConfig, WorkerConfig
 from worker.device_monitor import DeviceMonitor
@@ -1246,8 +1247,9 @@ class Worker:
 
     def _report_thumbnail(self, task: Task, image_bytes: bytes) -> None:
         """
-        截图后把缩略图异步上报给平台设备列表（压缩、上传都在后台线程，见 reporter/thumbnail.py）。
+        把任务里截到的整屏画面异步上报给平台设备列表（压缩、上传都在后台线程，见 reporter/thumbnail.py）。
 
+        画面来源有三处：截图动作、失败截图、识别类动作为找目标截的整屏图（任务结束时统一上报）。
         上报是顺带的事：这里不抛异常，不改任务结果；未配置平台地址时什么都不做。
         """
         reporter = self.thumbnail_reporter
@@ -1315,6 +1317,21 @@ class Worker:
         Returns:
             TaskResult: 任务结果
         """
+        try:
+            return self._run_actions(manager, context, task, cancel_event=cancel_event)
+        finally:
+            # OCR、图像识别类动作为找目标截的整屏图也算操作截图：任务不管怎么结束
+            # （成功、失败、取消、超时）都把最后一屏交给缩略图上报，是否在节流期内由上报器判断
+            self._report_thumbnail(task, take_last_screen())
+
+    def _run_actions(
+        self,
+        manager: PlatformManager,
+        context: Any,
+        task: Task,
+        cancel_event: threading.Event | None = None,
+    ) -> TaskResult:
+        """动作循环本体；外面包一层缩略图上报的是 _execute_actions。"""
         started_at = datetime.now()
         started_monotonic = time.monotonic()
         timeout_ms = task.config.timeout

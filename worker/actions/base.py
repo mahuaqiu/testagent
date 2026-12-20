@@ -9,6 +9,7 @@ import io
 import logging
 import time
 from abc import ABC, abstractmethod
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from PIL import Image
@@ -19,6 +20,25 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from worker.platforms.base import PlatformManager
+
+# 当前任务里执行器最近截到的一张整屏画面（只存引用，不拷贝）。
+# OCR、图像识别类动作为了找目标都会截整屏，但动作结果只在失败时带回局部图；
+# Worker 在任务结束时取走它上报设备画面缩略图（见 Worker._execute_actions）。
+_last_screen: ContextVar[bytes | None] = ContextVar("worker_last_screen", default=None)
+
+
+def capture_screen(platform: "PlatformManager", context: object | None = None) -> bytes:
+    """执行器截整屏的统一入口：截到的图同时记为当前任务最近一屏。"""
+    data = platform.take_screenshot(context)
+    _last_screen.set(data)
+    return data
+
+
+def take_last_screen() -> bytes | None:
+    """取走当前任务最近一屏（取后清空）；任务里没截过图返回 None。"""
+    data = _last_screen.get()
+    _last_screen.set(None)
+    return data
 
 
 def _get_timestamp() -> int:

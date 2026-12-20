@@ -25,6 +25,7 @@ THUMBNAIL_MAX_EDGE = 480
 THUMBNAIL_JPEG_QUALITY = 72
 # 平台侧的接收上限，超过直接拒绝。480px 的 JPEG 正常一张 10~40KB，这里只作兜底
 THUMBNAIL_MAX_BYTES = 200 * 1024
+SKIP_LOG_INTERVAL = 5 * 60
 
 # 同一设备两次上报的最小间隔（秒），与平台侧一致
 MIN_REPORT_INTERVAL = 2 * 60 * 60
@@ -39,6 +40,21 @@ BLANK_MIN_LIT_RATIO = 0.002
 # 判断黑屏前先缩到这个尺寸，开销与原图分辨率无关
 BLANK_CHECK_SIZE = 160
 
+_skip_log_lock = threading.Lock()
+_last_skip_log: dict[tuple[str, str], float] = {}
+
+
+def _log_skip_once(device: str, reason: str, message: str, level: int = logging.INFO) -> None:
+    """同一设备、同一跳过原因五分钟只记一次，避免任务密集时刷屏。"""
+    key = (device, reason)
+    now = time.monotonic()
+    with _skip_log_lock:
+        last_logged = _last_skip_log.get(key)
+        if last_logged is not None and now - last_logged < SKIP_LOG_INTERVAL:
+            return
+        _last_skip_log[key] = now
+    logger.log(level, "%s device=%s", message, device)
+
 
 def is_blank_image(image: Image.Image) -> bool:
     """整帧全黑（锁屏、熄屏）视为黑屏：没有信息量，不该盖掉之前有效的缩略图。"""
@@ -52,7 +68,9 @@ def is_blank_image(image: Image.Image) -> bool:
     return lit / total < BLANK_MIN_LIT_RATIO
 
 
-def build_thumbnail(image_bytes: bytes) -> tuple[bytes, int, int] | None:
+def build_thumbnail(
+    image_bytes: bytes, *, device: str = "unknown"
+) -> tuple[bytes, int, int] | None:
     """
     整图 → (JPEG 缩略图, 宽, 高)。
 
@@ -64,10 +82,16 @@ def build_thumbnail(image_bytes: bytes) -> tuple[bytes, int, int] | None:
             # JPEG 只支持 RGB/L/CMYK；截图可能是 PNG、调色板或带透明通道，统一转 RGB
             image = source.convert("RGB")
     except Exception as e:
-        logger.warning(f"Failed to decode screenshot for thumbnail: {e}")
+        _log_skip_once(
+            device,
+            "decode",
+            f"缩略图未上报：图片解码失败 error={e}",
+            logging.WARNING,
+        )
         return None
 
     if is_blank_image(image):
+        _log_skip_once(device, "blank", "缩略图未上报：画面为黑屏（锁屏或熄屏）")
         return None
 
     image.thumbnail((THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE))
@@ -78,7 +102,12 @@ def build_thumbnail(image_bytes: bytes) -> tuple[bytes, int, int] | None:
         if len(data) <= THUMBNAIL_MAX_BYTES:
             return data, image.width, image.height
 
-    logger.warning(f"Thumbnail exceeds {THUMBNAIL_MAX_BYTES} bytes even at lowest quality, skipped")
+    _log_skip_once(
+        device,
+        "oversized",
+        f"缩略图未上报：压缩后仍超过 {THUMBNAIL_MAX_BYTES} bytes",
+        logging.WARNING,
+    )
     return None
 
 
@@ -96,6 +125,7 @@ class ThumbnailReporter:
         self._lock = threading.Lock()
         # {(device_type, device_sn): 下次允许上报的 monotonic 时间}
         self._next_allowed: dict[tuple[str, str], float] = {}
+        self._last_throttle_log: dict[tuple[str, str], float] = {}
 
     def report_async(
         self,
@@ -112,7 +142,15 @@ class ThumbnailReporter:
         try:
             key = (device_type, device_sn or "")
             with self._lock:
-                if time.monotonic() < self._next_allowed.get(key, 0.0):
+                now = time.monotonic()
+                if now < self._next_allowed.get(key, 0.0):
+                    last_logged = self._last_throttle_log.get(key)
+                    if last_logged is None or now - last_logged >= MIN_REPORT_INTERVAL:
+                        self._last_throttle_log[key] = now
+                        logger.info(
+                            "缩略图未上报：Worker 本地节流 "
+                            f"device={device_type}/{device_sn or '-'} namespace={namespace}"
+                        )
                     return None
                 # 先占位：上传期间同一设备再来截图不重复排队，失败时再缩短
                 self._next_allowed[key] = time.monotonic() + MIN_REPORT_INTERVAL
@@ -125,7 +163,10 @@ class ThumbnailReporter:
             thread.start()
             return thread
         except Exception as e:
-            logger.warning(f"Failed to dispatch thumbnail report: {e}")
+            logger.warning(
+                "缩略图上报线程启动失败："
+                f"device={device_type}/{device_sn or '-'} namespace={namespace} error={e}"
+            )
             return None
 
     def _upload(
@@ -137,16 +178,18 @@ class ThumbnailReporter:
         image_bytes: bytes,
     ) -> None:
         """后台线程：压缩、上传。只记日志，不向上抛。"""
+        device = f"{device_type}/{device_sn or '-'} namespace={namespace}"
         try:
-            thumbnail = build_thumbnail(image_bytes)
+            thumbnail = build_thumbnail(image_bytes, device=device)
             if thumbnail is None:
                 # 黑屏或解不出图：不算上报过，下一次截图再试
                 with self._lock:
                     self._next_allowed.pop(key, None)
                 return
             data, width, height = thumbnail
+            ip = self._ip_of()
             if self._report(
-                ip=self._ip_of(),
+                ip=ip,
                 device_type=device_type,
                 device_sn=device_sn,
                 namespace=namespace,
@@ -154,9 +197,8 @@ class ThumbnailReporter:
                 width=width,
                 height=height,
             ):
-                logger.info(f"Screenshot thumbnail reported: {device_type}/{device_sn or '-'}")
                 return
         except Exception as e:
-            logger.warning(f"Failed to report thumbnail: {e}")
+            logger.warning(f"缩略图上报准备失败 device={device} error={e}")
         with self._lock:
             self._next_allowed[key] = time.monotonic() + FAILURE_RETRY_INTERVAL

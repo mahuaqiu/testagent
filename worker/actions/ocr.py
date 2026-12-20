@@ -22,6 +22,7 @@ from worker.actions.base import (
     _image_to_base64,
     _parse_row_tolerance,
     _region_b64,
+    capture_screen,
 )
 from worker.actions.failure import (
     build_find_diagnostic,
@@ -52,7 +53,7 @@ class OcrClickAction(BaseActionExecutor):
             return error
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
 
         # 应用 region 裁剪
         if action.region:
@@ -125,7 +126,7 @@ class OcrInputAction(BaseActionExecutor):
             return error
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
 
         # 应用 region 裁剪
         if action.region:
@@ -202,7 +203,7 @@ class OcrWaitAction(BaseActionExecutor):
 
         # 定义检查函数：截图 + OCR 查找文字
         def check_text_appeared():
-            screenshot = platform.take_screenshot(context)
+            screenshot = capture_screen(platform, context)
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_text_with_fallback(
@@ -230,7 +231,7 @@ class OcrWaitAction(BaseActionExecutor):
         start_time = time.time()
 
         while time.time() - start_time < remaining_timeout:
-            screenshot = platform.take_screenshot(context)
+            screenshot = capture_screen(platform, context)
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_text_with_fallback(
@@ -265,7 +266,7 @@ class OcrWaitAction(BaseActionExecutor):
             diagnostic=diagnostic,
             ocr_info=ocr_info,
             region_screenshot=_region_b64(
-                self._crop_region(platform.take_screenshot(context), action.region)
+                self._crop_region(capture_screen(platform, context), action.region)
                 if action.region else None,
                 bool(action.region),
             ),
@@ -308,7 +309,7 @@ class OcrAssertAction(BaseActionExecutor):
         try:
             while True:
                 # 获取截图并 OCR 识别（每轮识别一次）
-                screenshot = platform.take_screenshot(context)
+                screenshot = capture_screen(platform, context)
                 if action.region:
                     screenshot = self._crop_region(screenshot, action.region)
                 last_screenshot = screenshot
@@ -403,7 +404,7 @@ class OcrGetTextAction(BaseActionExecutor):
         if error:
             return error
 
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
 
         # 应用 region 裁剪
         if action.region:
@@ -445,7 +446,7 @@ class OcrMoveAction(BaseActionExecutor):
             return error
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
 
         # 应用 region 裁剪
         if action.region:
@@ -516,7 +517,7 @@ class OcrDoubleClickAction(BaseActionExecutor):
             return error
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
 
         # 应用 region 裁剪
         if action.region:
@@ -597,7 +598,7 @@ class OcrClickSameRowTextAction(BaseActionExecutor):
             )
 
         # 获取完整截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
 
         # 应用 region 裁剪
         if action.region:
@@ -724,7 +725,7 @@ class OcrCheckSameRowTextAction(BaseActionExecutor):
             )
 
         # 获取完整截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
 
         # 应用 region 裁剪
         if action.region:
@@ -832,7 +833,7 @@ class OcrExistAction(BaseActionExecutor):
             )
 
         # 获取截图并 OCR 识别（只识别一次）
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 

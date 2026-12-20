@@ -19,6 +19,7 @@ from worker.actions.base import (
     _image_to_base64,
     _parse_row_tolerance,
     _region_b64,
+    capture_screen,
 )
 from worker.actions.failure import (
     build_find_diagnostic,
@@ -58,7 +59,7 @@ class ImageClickAction(BaseActionExecutor):
             )
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 
@@ -143,7 +144,7 @@ class ImageWaitAction(BaseActionExecutor):
 
         # 定义检查函数：截图 + 图像匹配
         def check_image_appeared():
-            screenshot = platform.take_screenshot(context)
+            screenshot = capture_screen(platform, context)
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_image_position(
@@ -170,7 +171,7 @@ class ImageWaitAction(BaseActionExecutor):
         start_time = time.time()
 
         while time.time() - start_time < remaining_timeout:
-            screenshot = platform.take_screenshot(context)
+            screenshot = capture_screen(platform, context)
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_image_position(
@@ -201,7 +202,7 @@ class ImageWaitAction(BaseActionExecutor):
             diagnostic=diagnostic,
             ocr_info=self._get_last_ocr_info(platform),
             region_screenshot=_region_b64(
-                self._crop_region(platform.take_screenshot(context), action.region)
+                self._crop_region(capture_screen(platform, context), action.region)
                 if action.region else None,
                 bool(action.region),
             ),
@@ -242,7 +243,7 @@ class ImageAssertAction(BaseActionExecutor):
         last_screenshot = None
         try:
             while True:
-                screenshot = platform.take_screenshot(context)
+                screenshot = capture_screen(platform, context)
                 if action.region:
                     screenshot = self._crop_region(screenshot, action.region)
                 last_screenshot = screenshot
@@ -342,7 +343,7 @@ class ImageClickNearTextAction(BaseActionExecutor):
             )
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 
@@ -428,7 +429,7 @@ class ImageMoveAction(BaseActionExecutor):
             )
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 
@@ -505,7 +506,7 @@ class ImageDoubleClickAction(BaseActionExecutor):
             )
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 
@@ -587,7 +588,7 @@ class OcrClickSameRowImageAction(BaseActionExecutor):
             )
 
         # 获取完整截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 
@@ -723,7 +724,7 @@ class OcrCheckSameRowImageAction(BaseActionExecutor):
             )
 
         # 获取完整截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 
@@ -841,7 +842,7 @@ class ImageExistAction(BaseActionExecutor):
             )
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if action.region:
             screenshot = self._crop_region(screenshot, action.region)
 

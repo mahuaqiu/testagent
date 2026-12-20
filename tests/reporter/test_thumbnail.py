@@ -15,6 +15,8 @@ import httpx
 import pytest
 from PIL import Image
 
+from worker.actions.base import capture_screen, take_last_screen
+from worker.actions.image import ImageClickAction
 from worker.config import WorkerConfig
 from worker.discovery.host import HostDiscoverer
 from worker.reporter import thumbnail as thumbnail_module
@@ -26,7 +28,7 @@ from worker.reporter.thumbnail import (
     build_thumbnail,
     is_blank_image,
 )
-from worker.task import ActionResult, ActionStatus, Task
+from worker.task import Action, ActionResult, ActionStatus, Task, TaskResult, TaskStatus
 from worker.worker import Worker
 
 
@@ -243,7 +245,7 @@ def test_report_async_throttles_same_device_for_two_hours(clock, monkeypatch) ->
     monkeypatch.setattr(
         thumbnail_module,
         "build_thumbnail",
-        lambda data: decoded.append(data) or real_build_thumbnail(data),
+        lambda data, **kwargs: decoded.append(data) or real_build_thumbnail(data, **kwargs),
     )
 
     _run(reporter, "android", "SN-1", raw)
@@ -534,6 +536,176 @@ def test_error_screenshot_without_reporter_keeps_original_behavior() -> None:
 
     assert error_screenshot is not None
     assert artifacts == [{"id": "art-1"}]
+
+
+# ---------- 识别类动作的内部截图 ----------
+
+
+@pytest.fixture(autouse=True)
+def _clear_last_screen():
+    """每个用例前后都清掉「最近一屏」，不让上一个用例截的图漏到下一个。"""
+    take_last_screen()
+    yield
+    take_last_screen()
+
+
+class _RecognitionManager:
+    """模拟识别类动作（OCR、图像匹配）：为找目标截一张整屏，动作结果里不带截图。"""
+
+    def __init__(self, *frames: bytes, status: ActionStatus = ActionStatus.SUCCESS) -> None:
+        self.context = SimpleNamespace()
+        self.frames = iter(frames)
+        self.status = status
+        self.error_frame = b""
+
+    def take_screenshot(self, context=None) -> bytes:
+        return next(self.frames, b"")
+
+    def get_screenshot(self, context) -> bytes:
+        return self.error_frame
+
+    def execute_action(self, context, action):
+        capture_screen(self, context)
+        return ActionResult(number=0, action_type=action.action_type, status=self.status, output="done")
+
+
+class _PlainManager:
+    """模拟纯坐标动作（点击、输入、等待）：不截图。"""
+
+    def __init__(self) -> None:
+        self.context = SimpleNamespace()
+
+    def get_screenshot(self, context) -> bytes:
+        return b""
+
+    def execute_action(self, context, action):
+        return ActionResult(number=0, action_type="click", status=ActionStatus.SUCCESS)
+
+
+def _run_task(worker: Worker, manager, platform: str, device_id: str | None = None) -> TaskResult:
+    task = Task.create(
+        platform=platform,
+        device_id=device_id,
+        actions=[{"action_type": "ocr_click", "value": "设置"}],
+    )
+    return worker._execute_actions(manager, manager.context, task)
+
+
+def test_recognition_action_reports_the_screen_it_took() -> None:
+    """OCR、图像识别类动作为找目标截的整屏图也算操作截图：动作结果不带截图也照样上报。"""
+    reporter = MagicMock()
+    reporter.report_async.return_value = None
+    worker = _make_worker(reporter, namespace="ns")
+    raw = _encode(_image(1280, 800))
+
+    result = _run_task(worker, _RecognitionManager(raw), platform="harmony_pc", device_id="PC-2")
+
+    assert result.status == TaskStatus.SUCCESS
+    reporter.report_async.assert_called_once_with(
+        device_type="harmony_pc", device_sn="PC-2", namespace="ns", image_bytes=raw
+    )
+
+
+def test_task_without_any_screenshot_does_not_report() -> None:
+    """纯坐标点击、输入、等待这类步骤不截图，也就不上报：没有新画面不值得传。"""
+    reporter = MagicMock()
+    worker = _make_worker(reporter, namespace="ns")
+
+    result = _run_task(worker, _PlainManager(), platform="android", device_id="SN-1")
+
+    assert result.status == TaskStatus.SUCCESS
+    reporter.report_async.assert_not_called()
+
+
+def test_last_screen_does_not_leak_into_the_next_task() -> None:
+    reporter = MagicMock()
+    worker = _make_worker(reporter, namespace="ns")
+
+    _run_task(worker, _RecognitionManager(b"frame"), platform="android", device_id="SN-1")
+    _run_task(worker, _PlainManager(), platform="android", device_id="SN-1")
+
+    assert reporter.report_async.call_count == 1
+
+
+def test_failed_task_reports_internal_screen_without_error_screenshot() -> None:
+    """失败截图拿不到（平台返回空图）时，识别动作截的那张顶上，设备列表不至于没有画面。"""
+    reporter = MagicMock()
+    worker = _make_worker(reporter, namespace="ns")
+    worker.artifact_service = MagicMock()
+    raw = _encode(_image(1280, 800))
+
+    result = _run_task(
+        worker,
+        _RecognitionManager(raw, status=ActionStatus.FAILED),
+        platform="harmony_pc",
+        device_id="PC-2",
+    )
+
+    assert result.status == TaskStatus.FAILED
+    reporter.report_async.assert_called_once_with(
+        device_type="harmony_pc", device_sn="PC-2", namespace="ns", image_bytes=raw
+    )
+
+
+def test_failure_screenshot_wins_over_internal_screen() -> None:
+    """失败瞬间那张更接近问题现场：同一设备 2 小时内只报一次，先到的失败截图优先。"""
+    uploaded: list = []
+    reporter = ThumbnailReporter(report=lambda **kwargs: uploaded.append(kwargs) or True, ip_of=lambda: "10.0.0.8")
+    dispatched: list = []
+    original_report_async = reporter.report_async
+
+    def spy(**kwargs):
+        thread = original_report_async(**kwargs)
+        dispatched.append(thread)
+        return thread
+
+    reporter.report_async = spy
+    worker = _make_worker(reporter, namespace="ns")
+    worker.artifact_service = MagicMock()
+    manager = _RecognitionManager(b"internal", status=ActionStatus.FAILED)
+    manager.error_frame = _encode(_image(1280, 800))
+
+    result = _run_task(worker, manager, platform="harmony_pc", device_id="PC-2")
+
+    assert result.status == TaskStatus.FAILED
+    assert len(dispatched) == 2
+    assert dispatched[1] is None
+    dispatched[0].join(timeout=10)
+    # 内部那张（b"internal"）根本解不出图：能传上去的只可能是失败截图
+    assert [(item["device_sn"], item["width"], item["height"]) for item in uploaded] == [("PC-2", 480, 300)]
+
+
+def test_image_click_records_the_screen_it_captured(monkeypatch) -> None:
+    """真实执行器：图像匹配点击截的整屏图被记为最近一屏，动作结果与以前一样不带截图。"""
+    raw = _encode(_image(640, 360))
+
+    class _Platform:
+        ocr_client = object()  # 只为通过「OCR 客户端可用」检查
+
+        def take_screenshot(self, context=None) -> bytes:
+            return raw
+
+        def click(self, *args, **kwargs) -> None:
+            pass
+
+    monkeypatch.setattr(ImageClickAction, "_find_image_position", lambda *args, **kwargs: (10, 20))
+    action = Action.from_dict({"action_type": "image_click", "image_base64": "x"})
+
+    result = ImageClickAction().execute(_Platform(), action)
+
+    assert result.status == ActionStatus.SUCCESS
+    assert result.screenshot is None
+    assert take_last_screen() == raw
+
+
+def test_capture_and_take_last_screen() -> None:
+    platform = SimpleNamespace(take_screenshot=MagicMock(return_value=b"frame"))
+
+    assert take_last_screen() is None  # 没截过图
+    assert capture_screen(platform) == b"frame"
+    platform.take_screenshot.assert_called_once_with(None)
+    assert take_last_screen() == b"frame"
+    assert take_last_screen() is None  # 取走即清空
 
 
 # ---------- Reporter.report_screenshot ----------

@@ -7,7 +7,7 @@
 import logging
 from typing import TYPE_CHECKING
 
-from worker.actions.base import BaseActionExecutor
+from worker.actions.base import BaseActionExecutor, capture_screen
 from worker.actions.failure import build_find_diagnostic, build_text_not_found_diagnostic
 from worker.task import Action, ActionResult, ActionStatus
 
@@ -49,7 +49,7 @@ class OcrGetPositionExecutor(BaseActionExecutor):
             )
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if not screenshot:
             return ActionResult(
                 number=0,
@@ -116,7 +116,7 @@ class ImageGetPositionExecutor(BaseActionExecutor):
             )
 
         # 获取截图
-        screenshot = platform.take_screenshot(context)
+        screenshot = capture_screen(platform, context)
         if not screenshot:
             return ActionResult(
                 number=0,
