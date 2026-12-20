@@ -2,6 +2,7 @@
 平台上报客户端。
 """
 
+import base64
 import logging
 
 import httpx
@@ -105,6 +106,64 @@ class Reporter:
         except Exception as e:
             logger.error(f"Failed to register env: {e}")
             return False
+
+    def report_screenshot(
+        self,
+        ip: str,
+        device_type: str,
+        device_sn: str | None,
+        namespace: str,
+        thumbnail: bytes,
+        width: int,
+        height: int,
+    ) -> bool:
+        """
+        上报设备画面缩略图（设备列表「缩略图模式」）。
+
+        thumbnail 必须是执行机侧压好的小图（见 worker/reporter/thumbnail.py），平台只存不缩。
+        设备按注册接口同一套物理身份定位；平台侧同一设备 2 小时内只保存一次，
+        间隔内的上报返回 skipped，不算失败。
+
+        Args:
+            ip: 机器 IP 地址
+            device_type: 设备类型（windows/web/mac/android/ios/harmony_mobile/harmony_pc）
+            device_sn: 设备 SN（移动端必填，宿主机平台传 None）
+            namespace: 设备注册的命名空间
+            thumbnail: JPEG 缩略图字节
+            width: 缩略图宽度（像素）
+            height: 缩略图高度（像素）
+
+        Returns:
+            bool: 平台是否收到（包括被平台节流丢弃）
+        """
+        if not self._enabled:
+            logger.debug("Reporting disabled, skipping screenshot report")
+            return True
+
+        try:
+            url = f"{self.platform_api}/api/core/env/screenshot/worker"
+            payload = {
+                "ip": ip,
+                "device_type": device_type,
+                "device_sn": device_sn,
+                "namespace": namespace,
+                "image": "data:image/jpeg;base64," + base64.b64encode(thumbnail).decode("ascii"),
+                "width": width,
+                "height": height,
+            }
+
+            response = self._client.post(
+                url,
+                json=payload,
+            )
+            response.raise_for_status()
+            return True
+
+        except httpx.HTTPStatusError as e:
+            logger.warning(f"Failed to report screenshot thumbnail (HTTP {e.response.status_code}): {e}")
+        except Exception as e:
+            logger.warning(f"Failed to report screenshot thumbnail: {e}")
+        return False
 
     def close(self):
         """关闭客户端连接。"""

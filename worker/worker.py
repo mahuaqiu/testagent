@@ -44,6 +44,7 @@ from worker.platforms.mac import MacPlatformManager
 from worker.platforms.web import WebPlatformManager
 from worker.platforms.windows import WindowsPlatformManager
 from worker.reporter import Reporter
+from worker.reporter.thumbnail import ThumbnailReporter
 from worker.runtime import WorkerRuntime
 from worker.task import ActionResult, ActionStatus, Task, TaskResult, TaskStatus
 from worker.task.service import REMOTE_EXECUTION_DOMAIN
@@ -84,6 +85,9 @@ class Worker:
 
     管理设备发现、平台管理器、任务执行、平台上报。
     """
+
+    # 截图后的缩略图上报器：未配置平台地址时为 None，不上报
+    thumbnail_reporter: ThumbnailReporter | None = None
 
     def __init__(self, config: WorkerConfig, log_path: str | None = None):
         """
@@ -512,6 +516,10 @@ class Worker:
         """初始化上报客户端。"""
         if self.config.platform_api:
             self.reporter = Reporter(self.config)
+            self.thumbnail_reporter = ThumbnailReporter(
+                report=self.reporter.report_screenshot,
+                ip_of=lambda: HostDiscoverer.get_preferred_ip(self.config.ip),
+            )
             logger.info(f"Reporter initialized: {self.config.platform_api}")
 
     def _report_devices(self) -> None:
@@ -1199,6 +1207,7 @@ class Worker:
                 mime_type="image/jpeg", extension="jpg",
             )
             error_artifacts.append(reference.to_dict())
+            self._report_thumbnail(task, screenshot_bytes)
         except Exception as e:
             logger.warning(f"Failed to get error screenshot: {e}\n{traceback.format_exc()}")
         return error_screenshot, error_artifacts
@@ -1235,6 +1244,32 @@ class Worker:
                 task_id, index, action.action_type, exc,
             )
 
+    def _report_thumbnail(self, task: Task, image_bytes: bytes) -> None:
+        """
+        截图后把缩略图异步上报给平台设备列表（压缩、上传都在后台线程，见 reporter/thumbnail.py）。
+
+        上报是顺带的事：这里不抛异常，不改任务结果；未配置平台地址时什么都不做。
+        """
+        reporter = self.thumbnail_reporter
+        if reporter is None or not image_bytes:
+            return
+        try:
+            device_type = task.platform
+            # Web 截图不上报：web 设备与 windows 是同一台宿主机，桌面画面由 windows 平台报就够了
+            if device_type == "web":
+                return
+            # 带 SN 的平台（android/ios/鸿蒙）device_id 就是注册用的 SN；宿主机平台没有 SN
+            device_sn = None if device_type in HOST_PLATFORMS else task.device_id
+            namespace = self.config.get_namespace(device_type, device_sn)
+            reporter.report_async(
+                device_type=device_type,
+                device_sn=device_sn,
+                namespace=namespace,
+                image_bytes=image_bytes,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to report screenshot thumbnail: {e}")
+
     def _attach_action_artifacts(self, task: Task, result: ActionResult) -> list[dict[str, Any]]:
         """登记动作产生的截图和录屏文件。"""
         references: list[dict[str, Any]] = []
@@ -1246,6 +1281,7 @@ class Worker:
                     mime_type="image/jpeg", extension="jpg", action_number=result.number,
                 )
                 references.append(reference.to_dict())
+                self._report_thumbnail(task, data)
             except Exception as exc:
                 logger.warning(f"Failed to persist action screenshot: {exc}")
         if result.action_type == "stop_recording" and result.output and os.path.isfile(result.output):
