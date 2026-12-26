@@ -117,6 +117,13 @@ DEFAULT_RECORDING_OUTPUT_DIR = "data/recordings"
 DEFAULT_RECORDING_FPS = 10
 DEFAULT_RECORDING_MAX_TIMEOUT_MS = 7200000
 
+# 同步任务（/task/execute）的硬超时（毫秒）：比用例工程的 HTTP 读超时（130 秒）
+# 少 5 秒，到点强制结束后的超时响应能先于客户端断连返回。同步任务的总超时和
+# 单个动作的 timeout 超过它时一律按它执行，由 TaskService 看门狗强制收尾，避免
+# 卡死的任务（如命令进程树杀不干净）长期占用资源，让后续请求一直 409。
+# 异步任务（/task/execute_async，如平台下发命令）按请求的超时执行，不受此上限约束。
+TASK_HARD_TIMEOUT_MS = 125_000
+
 # 本地任务、截图及录屏的保留策略。
 DEFAULT_TASK_RETENTION_HOURS = 1
 DEFAULT_ARTIFACT_RETENTION_DAYS = 3

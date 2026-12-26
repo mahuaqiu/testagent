@@ -172,6 +172,13 @@ autotest/
    - 关闭执行上下文
    - 恢复设备状态为空闲
 
+### 超时与设备忙
+
+- 任务总超时默认 125 秒（`worker/constants.py` 的 `TASK_HARD_TIMEOUT_MS`，比用例工程的 HTTP 读超时 130 秒少 5 秒）。同步任务（`/task/execute`）的 `config.timeout` 和单个动作的 `timeout` 都以 125 秒封顶，超过时按 125 秒执行并打 warning；异步任务（`/task/execute_async`）按请求值执行
+- `TaskService` 给每个任务挂看门狗：执行线程到点没返回就直接落 `timeout`、释放资源租约、唤醒同步等待方，不等线程（结果 `metadata.watchdog=true`，日志关键字 `看门狗强制终止`）。任务线程按任务独立，卡死的任务不影响其它平台/设备并行
+- 设备忙返回 409 前打 warning（关键字 `资源忙，拒绝任务(409)`），带资源键、占用任务、已占用时长、占用任务卡在哪个动作、它的看门狗还有多久到点
+- `ocr_wait` / `image_wait` 轮询到截止时间按失败结果返回，带回 `diagnostic`、`ocr_info` 和区域截图；动作到点没交回结果时任务层补失败截图
+
 ## 运行方式
 
 ### 安装依赖

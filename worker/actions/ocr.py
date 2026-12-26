@@ -195,15 +195,14 @@ class OcrWaitAction(BaseActionExecutor):
         if error:
             return error
 
-        # 如果有 time 参数，先等待指定秒数
-        if action.time:
-            self._wait(action, action.time)
-
         timeout = action.timeout / 1000
+        last_screenshot: bytes | None = None
 
         # 定义检查函数：截图 + OCR 查找文字
         def check_text_appeared():
+            nonlocal last_screenshot
             screenshot = capture_screen(platform, context)
+            last_screenshot = screenshot
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_text_with_fallback(
@@ -211,37 +210,19 @@ class OcrWaitAction(BaseActionExecutor):
             )
             return position is not None
 
-        # 智能等待（带中间检查）：固定等待超过6秒时每3秒检查一次
-        found, elapsed = self._smart_wait_with_check(
-            action.timeout, check_text_appeared, action=action
-        )
-        if found:
-            return ActionResult(
-                number=0,
-                action_type=self.name,
-                status=ActionStatus.SUCCESS,
-                output=f"Text appeared: {action.value}",
-                ocr_info=self._get_last_ocr_info(platform),
+        # 轮询期间到达动作/任务截止时间，wait 会抛 ActionTimedOutError。这里按
+        # "等待超时"的失败结果返回，带回最后一屏的识别信息和区域截图，而不是交给
+        # 任务层拼一条没有截图和识别信息的裸超时；取消仍向上抛出。
+        try:
+            # 如果有 time 参数，先等待指定秒数
+            if action.time:
+                self._wait(action, action.time)
+
+            # 智能等待（带中间检查）：固定等待超过6秒时每3秒检查一次
+            found, elapsed = self._smart_wait_with_check(
+                action.timeout, check_text_appeared, action=action
             )
-
-        # 继续剩余时间的循环检查
-        # 如果剩余时间超过5秒，改为每2秒循环（减少识别调用）
-        remaining_timeout = timeout - elapsed
-        loop_interval = 2 if remaining_timeout > 5 else 1
-        start_time = time.time()
-
-        while time.time() - start_time < remaining_timeout:
-            screenshot = capture_screen(platform, context)
-            if action.region:
-                screenshot = self._crop_region(screenshot, action.region)
-            position = self._find_text_with_fallback(
-                platform, screenshot, action.value, match_mode=action.match_mode
-            )
-
-            if position:
-                # 将相对坐标转换为全局坐标
-                if action.region:
-                    position = self._offset_position(position, action.region)
+            if found:
                 return ActionResult(
                     number=0,
                     action_type=self.name,
@@ -250,13 +231,45 @@ class OcrWaitAction(BaseActionExecutor):
                     ocr_info=self._get_last_ocr_info(platform),
                 )
 
-            self._wait(action, loop_interval)
+            # 继续剩余时间的循环检查
+            # 如果剩余时间超过5秒，改为每2秒循环（减少识别调用）
+            remaining_timeout = timeout - elapsed
+            loop_interval = 2 if remaining_timeout > 5 else 1
+            start_time = time.time()
 
-        ocr_info = self._get_last_ocr_info(platform)
-        diagnostic = build_text_not_found_diagnostic(
-            self._get_last_failure(platform), action.value, ocr_info
+            while time.time() - start_time < remaining_timeout:
+                if check_text_appeared():
+                    return ActionResult(
+                        number=0,
+                        action_type=self.name,
+                        status=ActionStatus.SUCCESS,
+                        output=f"Text appeared: {action.value}",
+                        ocr_info=self._get_last_ocr_info(platform),
+                    )
+
+                self._wait(action, loop_interval)
+        except ActionTimedOutError:
+            pass
+
+        # ocr_info 是最后一次 OCR 的结果：一屏都没识别过（前置等待就耗尽了窗口）
+        # 时不带上一次动作留下的旧数据
+        ocr_info = self._get_last_ocr_info(platform) if last_screenshot is not None else None
+        if last_screenshot is None:
+            diagnostic = {
+                "message": f"未找到文本 \"{action.value}\"（等待超时，超时前未完成一次识别）",
+                "error_type": "文本未找到",
+            }
+        else:
+            diagnostic = build_text_not_found_diagnostic(
+                self._get_last_failure(platform), action.value, ocr_info
+            )
+            diagnostic["message"] = f"{diagnostic['message']}（等待超时）"
+        # 区域截图取最后一屏（与 ocr_info 同一帧），超时后不再额外截图
+        region_bytes = (
+            self._crop_region(last_screenshot, action.region)
+            if action.region and last_screenshot is not None
+            else None
         )
-        diagnostic["message"] = f"{diagnostic['message']}（等待超时）"
         return ActionResult(
             number=0,
             action_type=self.name,
@@ -265,11 +278,7 @@ class OcrWaitAction(BaseActionExecutor):
             error_type=diagnostic["error_type"],
             diagnostic=diagnostic,
             ocr_info=ocr_info,
-            region_screenshot=_region_b64(
-                self._crop_region(capture_screen(platform, context), action.region)
-                if action.region else None,
-                bool(action.region),
-            ),
+            region_screenshot=_region_b64(region_bytes, bool(action.region)),
         )
 
 

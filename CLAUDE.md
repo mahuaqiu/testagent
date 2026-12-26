@@ -164,7 +164,8 @@ PlatformManager (抽象基类)
 
 `paste` 向当前聚焦的输入框输入文本，不点击坐标（需先通过点击让输入框获得焦点）。各平台实现方式不同：
 
-- **Windows / Android**：使用 `platform.input_text()` 直接输入文本
+- **Windows**：中英文统一走剪贴板粘贴（`pyperclip.copy` + Ctrl+V）。不要对字母数字改回 `pyautogui.write` 按键注入：中文输入法开启时按键会被当成拼音截获，英文内容输不进输入框
+- **Android**：使用 `platform.input_text()` 直接输入文本
 - **Web**：使用剪贴板粘贴（Ctrl+V），适合需要粘贴大量文本或特殊字符的场景
 
 仅 Windows、Web、Android 支持 `paste`，其它平台请求在校验层被拒绝。
@@ -431,6 +432,16 @@ PlatformManager (抽象基类)
 4. 失败时自动获取设备截图
 5. 清理资源（不关闭会话，保持资源复用）
 
+### 任务超时与看门狗
+
+- 任务总超时默认 125 秒（`worker/constants.py` 的 `TASK_HARD_TIMEOUT_MS`，比用例工程的 HTTP 读超时 130 秒少 5 秒：到点强制结束后的超时响应能先于客户端断连返回）
+- **同步任务**（`/task/execute`、`/remote/execute`）：`config.timeout` 和单个动作的 `timeout` 都以 125 秒封顶，请求值更大时按 125 秒执行并打 warning（用例把秒当毫秒传成 3000 秒也不会把设备占满 3000 秒）；0/负数/非数字同样按 125 秒执行
+- **异步任务**（`/task/execute_async`）：按请求的 `config.timeout` 执行，不受 125 秒约束（平台下发命令的 `command_timeout` 最大 3600 秒走这里）
+- `TaskService` 给每个任务挂一个看门狗（`threading.Timer`）。执行线程到点没返回时，看门狗直接落 `timeout`、释放资源租约、唤醒同步等待方，**不等线程**：结果 `metadata.watchdog=true`，`metadata.stuck_at` 指出卡在哪个动作，日志关键字 `看门狗强制终止`。线程迟到的结果被丢弃，不会覆盖终态
+- 任务线程是每个任务独立的守护线程（不再走线程池）：卡死的线程只占着它自己那个资源的这一轮，不消耗共享线程池、不阻塞进程退出，其它平台/设备照常并行
+- `background=true` 的 `cmd_exec` 进程和已启动的录屏不随任务结束，继续运行
+- 动作循环的协作式截止时间与看门狗共用同一个截止时间（`Task.deadline_monotonic`，提交时起算，前置校验、启动平台、创建上下文都算在总超时内）
+
 ## 重要说明
 
 - **OCR 服务独立部署**：本工程通过 HTTP 调用外部 OCR 服务
@@ -442,6 +453,8 @@ PlatformManager (抽象基类)
 ## 脚本执行机制
 
 Worker 支持通过 `cmd_exec` action 执行外部脚本（PowerShell/Shell），用于复杂任务如播放媒体、软件安装等。
+
+同步 `cmd_exec` 超时后结束进程树并返回 `Command timeout`。命令留下了继承 stdout/stderr 的孤儿进程（如 `start /b` 启动的后台进程）时管道没有 EOF，此时**不能 close 管道**：`communicate` 的读取线程还阻塞在 `read()` 里持有文件锁，`close()` 会一直等锁，任务线程永远不返回（见 `common/utils.py` 的 `run_cmd_with_process_tree_timeout`）。
 
 ### tools 目录
 

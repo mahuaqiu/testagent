@@ -66,7 +66,10 @@ paths:
   /task/execute:
     post:
       summary: "同步执行任务"
-      description: "同步执行自动化测试任务，阻塞等待结果返回，不生成 task_id"
+      description: |
+        同步执行自动化测试任务，阻塞等待结果返回，不生成 task_id。
+        任务总超时硬上限 125 秒（含请求里的 config.timeout 和单个动作的 timeout），
+        到点仍未结束由看门狗强制结束并释放设备，因此设备不会因卡死的任务长时间 busy。
       requestBody:
         required: true
         content:
@@ -151,7 +154,7 @@ paths:
   /task/execute_async:
     post:
       summary: "异步执行任务"
-      description: "异步提交自动化测试任务，立即返回 task_id；使用 Idempotency-Key 保证网络重试不会重复创建任务"
+      description: "异步提交自动化测试任务，立即返回 task_id；使用 Idempotency-Key 保证网络重试不会重复创建任务。任务总超时按请求的 config.timeout 执行（默认 125 秒，不受同步任务的 125 秒硬上限约束），到点仍未结束由看门狗强制结束并释放设备"
       parameters:
         - name: Idempotency-Key
           in: header
@@ -1054,6 +1057,8 @@ components:
             - harmony_mobile/harmony_pc: 填写 Worker 注册的鸿蒙设备 UDID
         window:
           $ref: "#/components/schemas/WindowSpec"
+        config:
+          $ref: "#/components/schemas/TaskConfig"
       example:
         platform: "web"
         actions:
@@ -1069,6 +1074,35 @@ components:
         # window 参数示例（Windows 平台窗口级截图）
         # window:
         #   title: "华为云会议"
+
+    TaskConfig:
+      type: object
+      description: |
+        任务配置。总超时的生效规则：
+        - 同步任务（/task/execute、/remote/execute）：总超时和单个动作的 timeout 都不超过 125 秒
+          （比用例工程的 HTTP 读超时 130 秒少 5 秒，到点强制结束后的超时响应能先于客户端断连返回）。
+          请求值更大时按 125 秒执行并记录 warning 日志；0/负数/非数字同样按 125 秒执行。
+        - 异步任务（/task/execute_async）：按请求的 timeout 执行，不受 125 秒约束，
+          供平台下发耗时命令等长任务使用。
+        - 任务到点仍未结束时，Worker 看门狗直接结束任务并释放设备，不再等待执行线程返回：
+          结果 status=timeout、metadata.watchdog=true，metadata.stuck_at 指出卡在哪个动作。
+          background=true 的 cmd_exec 启动的进程和已启动的录屏不随任务结束，会继续运行。
+      properties:
+        timeout:
+          type: integer
+          description: "任务总超时（毫秒），默认 125000"
+        action_timeout:
+          type: integer
+          description: "单个动作的默认超时（毫秒），未显式传 timeout 的动作使用，默认 30000；不会超过任务总超时"
+        screenshot_on_error:
+          type: boolean
+          description: "动作失败时是否截图，默认 true"
+        slow_motion:
+          type: integer
+          description: "动作间的额外延迟（毫秒），默认 0"
+        retry_count:
+          type: integer
+          description: "失败重试次数，默认 0"
 
     WindowSpec:
       type: object
@@ -1183,7 +1217,7 @@ components:
             - drag: 拖拽手势（与 swipe 参数相同）
             - scroll: 在指定坐标滚动滚轮（Windows/Web/鸿蒙 PC；value 为齿格数，正数向下滚、负数向上滚，默认 3；鸿蒙 PC 走 HDC uinput，Web 的 browser 层每齿约 120px）
             - input: 在指定坐标输入文本
-            - paste: 向当前聚焦的输入框输入文本，不点击坐标（Windows/Android 走平台文本输入；Web 使用剪贴板 Ctrl+V）
+            - paste: 向当前聚焦的输入框输入文本，不点击坐标（Windows 中英文统一走剪贴板 Ctrl+V；Android 走平台文本输入；Web 使用剪贴板 Ctrl+V）
 
             【其他动作】
             - press: 按键操作

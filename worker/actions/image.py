@@ -141,10 +141,13 @@ class ImageWaitAction(BaseActionExecutor):
         timeout = action.timeout / 1000
         threshold = action.threshold if action.threshold is not None else 0.9
         index = action.index if action.index is not None else 0
+        last_screenshot: bytes | None = None
 
         # 定义检查函数：截图 + 图像匹配
         def check_image_appeared():
+            nonlocal last_screenshot
             screenshot = capture_screen(platform, context)
+            last_screenshot = screenshot
             if action.region:
                 screenshot = self._crop_region(screenshot, action.region)
             position = self._find_image_position(
@@ -152,33 +155,15 @@ class ImageWaitAction(BaseActionExecutor):
             )
             return position is not None
 
-        # 智能等待（带中间检查）：固定等待超过6秒时每3秒检查一次
-        found, elapsed = self._smart_wait_with_check(
-            action.timeout, check_image_appeared, action=action
-        )
-        if found:
-            return ActionResult(
-                number=0,
-                action_type=self.name,
-                status=ActionStatus.SUCCESS,
-                output="Image appeared",
+        # 轮询期间到达动作/任务截止时间，wait 会抛 ActionTimedOutError。这里按
+        # "等待超时"的失败结果返回，带回最后一屏的识别信息和区域截图，而不是交给
+        # 任务层拼一条没有截图和识别信息的裸超时；取消仍向上抛出。
+        try:
+            # 智能等待（带中间检查）：固定等待超过6秒时每3秒检查一次
+            found, elapsed = self._smart_wait_with_check(
+                action.timeout, check_image_appeared, action=action
             )
-
-        # 继续剩余时间的循环检查
-        # 如果剩余时间超过5秒，改为每2秒循环（减少识别调用）
-        remaining_timeout = timeout - elapsed
-        loop_interval = 2 if remaining_timeout > 5 else 1
-        start_time = time.time()
-
-        while time.time() - start_time < remaining_timeout:
-            screenshot = capture_screen(platform, context)
-            if action.region:
-                screenshot = self._crop_region(screenshot, action.region)
-            position = self._find_image_position(
-                platform, screenshot, action.image_base64, threshold, index, check_color=action.check_color
-            )
-
-            if position:
+            if found:
                 return ActionResult(
                     number=0,
                     action_type=self.name,
@@ -186,13 +171,45 @@ class ImageWaitAction(BaseActionExecutor):
                     output="Image appeared",
                 )
 
-            self._wait(action, loop_interval)
+            # 继续剩余时间的循环检查
+            # 如果剩余时间超过5秒，改为每2秒循环（减少识别调用）
+            remaining_timeout = timeout - elapsed
+            loop_interval = 2 if remaining_timeout > 5 else 1
+            start_time = time.time()
 
-        diagnostic = build_find_diagnostic(
-            self._get_last_failure(platform), "", threshold=threshold,
-            index=index, kind="image",
+            while time.time() - start_time < remaining_timeout:
+                if check_image_appeared():
+                    return ActionResult(
+                        number=0,
+                        action_type=self.name,
+                        status=ActionStatus.SUCCESS,
+                        output="Image appeared",
+                    )
+
+                self._wait(action, loop_interval)
+        except ActionTimedOutError:
+            pass
+
+        # ocr_info 是最后一次识别的结果：一屏都没识别过（前置等待就耗尽了窗口）
+        # 时不带上一次动作留下的旧数据
+        ocr_info = self._get_last_ocr_info(platform) if last_screenshot is not None else None
+        if last_screenshot is None:
+            diagnostic = {
+                "message": "未找到目标图片（等待超时，超时前未完成一次识别）",
+                "error_type": "其他",
+            }
+        else:
+            diagnostic = build_find_diagnostic(
+                self._get_last_failure(platform), "", threshold=threshold,
+                index=index, kind="image",
+            )
+            diagnostic["message"] = f"{diagnostic['message']}（等待超时）"
+        # 区域截图取最后一屏（与 ocr_info 同一帧），超时后不再额外截图
+        region_bytes = (
+            self._crop_region(last_screenshot, action.region)
+            if action.region and last_screenshot is not None
+            else None
         )
-        diagnostic["message"] = f"{diagnostic['message']}（等待超时）"
         return ActionResult(
             number=0,
             action_type=self.name,
@@ -200,12 +217,8 @@ class ImageWaitAction(BaseActionExecutor):
             error=diagnostic["message"],
             error_type=diagnostic["error_type"],
             diagnostic=diagnostic,
-            ocr_info=self._get_last_ocr_info(platform),
-            region_screenshot=_region_b64(
-                self._crop_region(capture_screen(platform, context), action.region)
-                if action.region else None,
-                bool(action.region),
-            ),
+            ocr_info=ocr_info,
+            region_screenshot=_region_b64(region_bytes, bool(action.region)),
         )
 
 

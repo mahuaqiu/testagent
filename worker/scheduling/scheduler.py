@@ -47,6 +47,11 @@ class ResourceScheduler:
             lease = self._leases.get(key)
             return lease.task_id if lease else None
 
+    def get_lease(self, key: str) -> ResourceLease | None:
+        """按完整资源键返回当前占用租约（含占用起始时间），空闲时返回 None。"""
+        with self._lock:
+            return self._leases.get(key)
+
     def is_busy(self, platform: str, device_id: str | None = None) -> bool:
         """检查资源是否忙碌。"""
         return self.get_busy_task_id(platform, device_id) is not None

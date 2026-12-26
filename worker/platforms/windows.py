@@ -299,10 +299,11 @@ class WindowsPlatformManager(PlatformManager):
         return convert_to_global_coords(x, y, monitor or self._current_monitor)
 
     def input_text(self, text: str, context: Any = None) -> None:
-        """输入文本：字母和数字直接注入，其他字符使用剪贴板。"""
-        if text.isascii() and text.isalnum():
-            pyautogui.write(text, interval=0.01)
-            return
+        """输入文本：中英文统一走剪贴板粘贴（Ctrl+V）。
+
+        不能对字母数字用 pyautogui.write 按键注入：中文输入法开启时会把这些
+        按键当成拼音截获进入组词，英文内容根本输不进输入框；粘贴不经过输入法。
+        """
         pyperclip.copy(text)
         self._hotkey_safely(['ctrl', 'v'])
 

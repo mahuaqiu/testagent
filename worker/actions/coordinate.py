@@ -206,8 +206,9 @@ class PasteAction(BaseActionExecutor):
                 error="text is required for paste",
             )
 
-        # Windows/Android 走平台 input_text：Windows 字母和数字直接注入，避免 Ctrl+V
-        # 被误识别为普通 V；Android 没有系统级 Ctrl+V，文本经 uiautomator2 注入当前聚焦输入框。
+        # Windows/Android 走平台 input_text：Windows 统一用剪贴板粘贴（输入法开启时
+        # 按键注入会被输入法截获丢字）；Android 没有系统级 Ctrl+V，文本经 uiautomator2
+        # 注入当前聚焦输入框。
         if getattr(platform, "platform", "") in ("windows", "android"):
             try:
                 platform.input_text(action.text, context)

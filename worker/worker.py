@@ -1334,12 +1334,16 @@ class Worker:
         """动作循环本体；外面包一层缩略图上报的是 _execute_actions。"""
         started_at = datetime.now()
         started_monotonic = time.monotonic()
-        timeout_ms = task.config.timeout
-        deadline = (
-            started_monotonic + timeout_ms / 1000
-            if timeout_ms and timeout_ms > 0
-            else None
-        )
+        # 生效的总超时由 TaskService 按同步/异步语义算好（同步任务封顶硬上限）；
+        # 脱离任务服务单独调用时按同步语义计算
+        timeout_ms = task.effective_timeout_ms or task.config.resolve_timeout_ms(hard_limit=True)
+        if task.config.timeout != timeout_ms:
+            timeout_error = f"Task timeout after {timeout_ms}ms (requested {task.config.timeout}ms)"
+        else:
+            timeout_error = f"Task timeout after {timeout_ms}ms"
+        # 截止时间与 TaskService 看门狗共用（提交时起算，前置校验、启动平台、
+        # 创建上下文的耗时都算在总超时内）；脱离任务服务单独调用时从现在起算
+        deadline = task.deadline_monotonic or (started_monotonic + timeout_ms / 1000)
         actions_results = []
         request_id = get_request_id()  # 获取 request_id
 
@@ -1368,8 +1372,10 @@ class Worker:
                     started_at=started_at,
                     finished_at=datetime.now(),
                     actions=actions_results,
-                    error=f"Task timeout after {timeout_ms}ms",
+                    error=timeout_error,
                 )
+            # 运行时标记：任务卡死时看门狗据此在日志里指出卡在哪个动作
+            task.current_action = f"action[{i}] {action.action_type}"
             action_started = time.monotonic()
             # background 后台异步：仅长按类动作（click_duration>0；press 须为
             # 单个非组合键）与 cmd_exec 有意义——异步只有在长按时才有意义，
@@ -1421,6 +1427,13 @@ class Worker:
                 if configured_action_timeout and configured_action_timeout > 0
                 else timeout_ms
             )
+            if action.timeout_explicit and action_timeout_ms > timeout_ms:
+                # 多半是参数传错（如把秒当毫秒）：动作窗口不可能超过任务总超时
+                logger.warning(
+                    f"Action timeout exceeds task timeout, capped: task_id={task.task_id}, "
+                    f"action={i}, type={action.action_type}, "
+                    f"action_timeout={action.timeout}ms, task_timeout={timeout_ms}ms"
+                )
             action_deadline = (
                 action_started + action_timeout_ms / 1000
                 if action_timeout_ms and action_timeout_ms > 0
@@ -1448,6 +1461,11 @@ class Worker:
                     )
                 except ActionTimedOutError:
                     if result is None:
+                        # 动作到截止时间没交回结果：补一张失败截图，否则报告里
+                        # 只有一行超时文案，看不到超时时的屏幕
+                        error_screenshot, error_artifacts = self._capture_error_screenshot(
+                            manager, task, context=context
+                        )
                         result = ActionResult(
                             number=i,
                             action_type=action.action_type,
@@ -1462,6 +1480,12 @@ class Worker:
                             status=TaskStatus.TIMEOUT, platform=task.platform,
                             started_at=started_at, finished_at=datetime.now(),
                             actions=actions_results, error=result.error,
+                            error_screenshot=error_screenshot,
+                            artifacts=[
+                                artifact
+                                for action_result in actions_results
+                                for artifact in action_result.artifacts
+                            ] + error_artifacts,
                         )
                     # 动作已自行返回终态（如断言轮询最后一轮超出窗口后按 FAILED 收尾），
                     # 保留动作自身结果，不把单个动作超预算升级为整个任务 TIMEOUT；
@@ -1485,7 +1509,7 @@ class Worker:
                     started_at=started_at,
                     finished_at=datetime.now(),
                     actions=actions_results,
-                    error=f"Task timeout after {timeout_ms}ms",
+                    error=timeout_error,
                 )
 
             if cancel_event and cancel_event.is_set():
@@ -1562,6 +1586,7 @@ class Worker:
 
                 return failed_result
 
+        task.current_action = None
         result = TaskResult(
             task_id=task.task_id,
             request_id=request_id,  # 填充 request_id

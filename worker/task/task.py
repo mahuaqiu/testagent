@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from worker.constants import TASK_HARD_TIMEOUT_MS
 from worker.task.action import Action
 
 logger = logging.getLogger(__name__)
@@ -26,11 +27,20 @@ def request_fingerprint(task: "Task") -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
 
+def positive_timeout_ms(requested: Any) -> int | None:
+    """把请求的总超时规整为正整数毫秒；0/负数/非数字返回 None。"""
+    try:
+        value = int(requested)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 @dataclass
 class TaskConfig:
     """任务配置。"""
 
-    timeout: int = 300000           # 总超时时间(ms)
+    timeout: int = TASK_HARD_TIMEOUT_MS  # 请求的总超时时间(ms)；实际生效值见 resolve_timeout_ms
     action_timeout: int = 30000     # 单个动作超时(ms)
     screenshot_on_error: bool = True
     slow_motion: int = 0            # 慢动作延迟(ms)
@@ -39,14 +49,34 @@ class TaskConfig:
     # from_dict 认识的键;平台侧拼错键名时告警,不再静默回退默认值
     KNOWN_KEYS = {"timeout", "action_timeout", "screenshot_on_error", "slow_motion", "retry_count"}
 
+    def resolve_timeout_ms(self, *, hard_limit: bool) -> int:
+        """计算实际生效的任务总超时（毫秒）。
+
+        hard_limit=True（同步任务）：请求值收敛到硬上限内，同步任务占用资源
+            不会超过 TASK_HARD_TIMEOUT_MS。
+        hard_limit=False（异步任务）：按请求值执行，长任务（如平台下发的耗时
+            命令）不受硬上限约束。
+        两种模式下 0/负数/非数字都按默认值 TASK_HARD_TIMEOUT_MS 执行。
+        """
+        value = positive_timeout_ms(self.timeout)
+        if value is None:
+            return TASK_HARD_TIMEOUT_MS
+        return min(value, TASK_HARD_TIMEOUT_MS) if hard_limit else value
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TaskConfig":
         """从字典创建。"""
         unknown = set(data) - cls.KNOWN_KEYS
         if unknown:
             logger.warning("TaskConfig 忽略未知配置键: %s", sorted(unknown))
+        requested_timeout = data.get("timeout", TASK_HARD_TIMEOUT_MS)
+        if positive_timeout_ms(requested_timeout) is None:
+            logger.warning(
+                "任务总超时配置无效，按默认值执行: config.timeout=%s, 默认值=%dms",
+                requested_timeout, TASK_HARD_TIMEOUT_MS,
+            )
         return cls(
-            timeout=data.get("timeout", 300000),
+            timeout=requested_timeout,
             action_timeout=data.get("action_timeout", 30000),
             screenshot_on_error=data.get("screenshot_on_error", True),
             slow_motion=data.get("slow_motion", 0),
@@ -73,6 +103,14 @@ class Task:
     priority: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
     execution_domain: str = "task"  # 普通用例或远程操作执行域
+
+    # 运行时注入，不参与请求序列化：TaskService 提交时统一起算的任务硬截止
+    # （monotonic 秒）和实际生效的总超时（毫秒），动作循环的协作式超时与
+    # 看门狗共用同一个截止时间。
+    deadline_monotonic: float | None = field(default=None, repr=False)
+    effective_timeout_ms: int | None = field(default=None, repr=False)
+    # 运行时标记：当前正在执行的动作（"action[序号] 类型"），任务卡死时据此定位卡点。
+    current_action: str | None = field(default=None, repr=False)
 
     @classmethod
     def create(

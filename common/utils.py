@@ -136,17 +136,12 @@ def run_cmd_with_process_tree_timeout(
         try:
             stdout, stderr = process.communicate(timeout=5)
         except subprocess.TimeoutExpired:
-            for stream in (process.stdout, process.stderr):
-                if stream:
-                    stream.close()
-            try:
-                process.kill()
-            except OSError:
-                pass
-            try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
+            # 命令派生的进程继承了 stdout/stderr 且没被一并结束（如 start /b 启动
+            # 的后台进程、已退出的父进程留下的孤儿进程）时，管道要等它退出才有
+            # EOF。这里不能 close 管道：communicate 的读取线程还阻塞在 read()
+            # 里持有文件锁，close() 会一直等锁，调用线程就此卡死、任务永远不返回。
+            # 只保证直接子进程被结束并回收，管道留给守护读取线程随进程退出回收。
+            _kill_and_reap(process)
             stdout = exc.output or b""
             stderr = exc.stderr or b""
         raise subprocess.TimeoutExpired(
@@ -162,6 +157,18 @@ def run_cmd_with_process_tree_timeout(
         _decode_output(stdout or b""),
         _decode_output(stderr or b""),
     )
+
+
+def _kill_and_reap(process: subprocess.Popen) -> None:
+    """结束并回收直接子进程，不等待管道 EOF。"""
+    try:
+        process.kill()
+    except OSError:
+        pass
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def _terminate_process_tree(process: subprocess.Popen) -> None:
